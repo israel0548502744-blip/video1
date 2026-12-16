@@ -1,5 +1,8 @@
 # Vidzy: working notes for Claude
 
+- **Before every reply, check: the whole reply is in Hebrew.** The user asked for this rule
+  (2026-12-16) after receiving a reply in English. This includes summaries, tables and questions;
+  only links, code, file names and model names may stay in English.
 - Talk to the user in Hebrew only, simple and clear: they don't read English (links and code are the only exception). UI strings are Hebrew, RTL.
 - Read docs/KNOWLEDGE.md (lessons from Sculpzy) before changing the engine, memory handling, heat, logging or tests.
 - Licenses: the user decided (2026-12-16) to build all four researched models (Neodragon, MobileWan, Wan 2.2 5B, Wan 2.1 1.3B) first and check licenses later. Before any public release, every part (code, weights, text encoder, VAE, upscaler) needs a license check with evidence in docs/legal-evidence/.

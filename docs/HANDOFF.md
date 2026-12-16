@@ -6,9 +6,67 @@
 |---|---|---|
 | apk-1 | app, Neodragon engine, benchmark, reports, NPU canary | CI build + 16 tests + screenshots; not on a phone |
 | apk-2 | heat guard (battery 42/40 °C, headroom 0.95, resume <39 °C/0.85), resume after kill, memory watcher (60 MB), OOM handling, NPU check in a separate process, stoppable benchmark, Hebrew release notes | CI build + 23 tests + screenshots; not on a phone |
+| (phone) | apk-2 on the S25: benchmark, NPU check, 3 runs | **on the phone**: 3/3 passed, cold 306 ms, warm 162-169 ms, load 112 ms, 20 runs 12 ms, peak 241 MB (user's screenshots, 2026-12-16) |
+| apk-3 (local, not pushed) | Wan 2.1 1.3B on the CPU via stable-diffusion.cpp; model cards for all four models; model picker in create/benchmark | NDK build + 26 tests + screenshots; JNI bridge run for real on x86 with the real model (see below); not on a phone |
 
+The NPU path (ORT 1.29 + QNN 2.51 + EPContext wrapper) is proven on the S25 by the canary.
+Neodragon itself has not run (no pack: waiting for access to the private binaries).
 
-State as of the first local commit. Nothing has run on a phone yet.
+## Wan on the CPU (stable-diffusion.cpp)
+
+Engine: stable-diffusion.cpp, MIT, pinned at 25168e5 by `native/fetch_sdcpp.sh` (only the ggml
+submodule). Built by Gradle's CMake for arm64 with `armv8.6-a+dotprod+i8mm+fp16`, ggml's own thread
+pool (no libomp), Release even in debug builds. `libvidzy_sd.so` is 52 MB stripped.
+`vidzy_sd.cpp` is the JNI bridge (`SdNative.kt`); `WanEngine.kt` turns its progress into report
+stages and runs the heat guard between sampling steps (the native thread waits while cooling).
+Context option `run_once` frees each part after use, so the 3.6 GB text encoder is not held while
+the video model runs.
+
+Files (downloaded in the app from fixed addresses, size + SHA-256 checked; hashes from the Hugging
+Face API, then confirmed by a full download here):
+
+| file | size |
+|---|---|
+| Wan2.1-T2V-1.3B-Q8_0.gguf (samuelchristlie) | 1.54 GB |
+| umt5-xxl-encoder-Q4_K_M.gguf (city96) | 3.66 GB |
+| wan_2.1_vae.safetensors (Comfy-Org) | 254 MB |
+| taew2_1.safetensors (madebyollin/taehv, tiny decoder) | 23 MB |
+
+Measured on this cloud container (Xeon 2.1 GHz, 4 cores, AVX-512), **not on the phone**:
+
+| test | sampling | decode | total | peak RSS |
+|---|---|---|---|---|
+| sd-cli 256×256, 17 frames, 10 steps, cfg 6, tiny decoder | 52 s/step | 7 s | 9 min | 5.4 GB (everything resident, no run_once) |
+| sd-cli 416×240, 17 frames, 20 steps, cfg 6, full VAE | 78 s/step uncontended (slower while the NDK built) | 156 s | 52 min (contended) | 5.4 GB |
+| JNI bridge from Java (vidzy_sd.cpp, host build), 256×256, 17 frames, 4 steps, run_once | ~120 s/step (contended) | | 9.5 min | |
+
+The 416×240 result is a clear fox in snow; 256×256 with 10 steps is a blurry fox. The phone's
+8 Oryon cores are expected to be faster than these 4 server cores, but that is a guess until the
+benchmark runs there. First phone test: Models → Wan 2.1 download (5.1 GB, Wi-Fi), then Benchmark →
+Wan 2.1 → draft → 1 run.
+
+Not verified: anything Wan on the phone (speed, memory under Android's low-memory killer, heat),
+the progress stage names on the phone, cancel during sampling (sd_cancel_generation is called from
+the progress callback; tested only that progress arrives), the GitHub raw URL for taew2_1 from the
+phone (it is the same file as on the Hugging Face mirror ionden/taew2.1, same SHA-256).
+
+## The other two models
+
+- Wan 2.2 TI2V 5B: stable-diffusion.cpp supports it. Files: Wan2.2-TI2V-5B-Q4_K_M.gguf (QuantStack,
+  3.43 GB), the same umT5 file as Wan 2.1 (hard-linked between the two packs, not downloaded twice),
+  taew2_2 (23 MB). Tested on this container with sd-cli, 4 threads, tiny decoder:
+  - 480×288, 17 frames, 20 steps, cfg 5, shift 5: ran (22 s/step, 8 min, 7.2 GB peak) but the
+    output was colored noise, not a video. Too small for this model.
+  - 480×832, 17 frames, 20 steps, cfg 6, shift 3 (the stable-diffusion.cpp example's settings):
+    a clear fox walking in snow. 75 s/step, sampling 24.4 min, decode 14 s, total 25 min,
+    7.2 GB peak (everything resident; the app uses run_once, which frees the text encoder first).
+  So the app offers only the tested 480×832 preset. Not run through the JNI bridge or on a phone.
+- MobileWan (Qualcomm): only PyTorch code + weights are public, no phone runtime. It needs our own
+  ONNX export of the pruned DiT with its ReHyAT chunked attention, a QNN compile at the fixed
+  480×832×81 shape, plus the umT5 encoder and the Wan 2.2 VAE on the phone. Model card: research
+  only. Listed in the app as "needs conversion".
+
+State before this: nothing had run on a phone.
 
 ## What was verified
 
@@ -72,4 +130,6 @@ always closed before the MMDiT. Peak memory per stage is in every run report.
 
 - Maven Central rate-limits (HTTP 429) the cloud containers: settings.gradle.kts and the
   Robolectric config use Google's Maven Central mirror first.
-- The Android SDK needs dl.google.com; huggingface.co is not reachable from the build container.
+- The Android SDK needs dl.google.com. Hugging Face (huggingface.co and its download host
+  us.aws.cdn.hf.co) was allowed in the environment on 2026-12-16 for the Wan tests.
+- NDK 27.2.12479018 + CMake 3.31.6 are installed by sdkmanager (here and in CI).

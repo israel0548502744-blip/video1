@@ -45,7 +45,11 @@ fun ModelsScreen() {
         }
 
         Section(Modifier.enter(Models.all.size), title = "אחסון והתקן") {
-            val disk = remember(tick, busy) { Models.all.sumOf { Packs.diskBytes(ctx, it.id) } }
+            // Files shared between models are hard links: count each once.
+            val disk = remember(tick, busy) {
+                Models.all.flatMap { m -> Packs.dir(ctx, m.id).listFiles()?.filter { it.isFile }.orEmpty() }
+                    .distinctBy { it.name to it.length() }.sumOf { it.length() }
+            }
             InfoRow("בשימוש על ידי המודלים", Fmt.bytes(disk))
             InfoRow("פנוי בטלפון", Fmt.bytes(ctx.filesDir.usableSpace))
             InfoRow("זיכרון פנוי עכשיו", Fmt.mb(Mem.availMb()) + " מתוך " + Fmt.mb(Mem.totalMb()))

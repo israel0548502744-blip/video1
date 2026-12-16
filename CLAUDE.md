@@ -12,4 +12,7 @@
 - Logs never contain secrets (Redact) or full prompts unless the user enabled it (Prefs.promptForLog).
 - Build: `cd android && ./gradlew assembleDebug testDebugUnitTest`; screenshots land in
   `android/app/build/screenshots/`. Look at them after UI changes.
+- Wan runs on the CPU through stable-diffusion.cpp (native, `android/app/src/main/cpp`, fetched by
+  `native/fetch_sdcpp.sh` at a pinned commit; needs NDK 27.2.12479018 + CMake 3.31.6). Model files and
+  their SHA-256 are in `engine/Models.kt`. A model becomes downloadable only after a real run passed.
 - docs/HANDOFF.md has the current state, what is unverified, and how to build a model pack.

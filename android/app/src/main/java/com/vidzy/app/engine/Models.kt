@@ -25,6 +25,8 @@ data class WanPreset(val id: String, val he: String, val detail: String, val wid
 data class ModelSpec(
     val id: String,
     val title: String,
+    /** Name on the model picker. */
+    val short: String = title,
     val subtitle: String,
     val backend: Backend,
     val availability: Availability,
@@ -68,7 +70,7 @@ object Models {
     )
 
     val WAN21 = ModelSpec(
-        id = "wan21_1_3b", title = "Wan 2.1 T2V 1.3B",
+        id = "wan21_1_3b", title = "Wan 2.1 T2V 1.3B", short = "Wan 2.1",
         subtitle = "Alibaba Wan · טקסט לווידאו · רץ על המעבד הראשי",
         backend = Backend.CPU, availability = Availability.DOWNLOAD,
         status = "רץ דרך stable-diffusion.cpp על המעבד. נבדק על שרת; על הטלפון עוד לא נמדד.",
@@ -89,11 +91,22 @@ object Models {
     )
 
     val WAN22_5B = ModelSpec(
-        id = "wan22_ti2v_5b", title = "Wan 2.2 TI2V 5B",
+        id = "wan22_ti2v_5b", title = "Wan 2.2 TI2V 5B", short = "Wan 2.2",
         subtitle = "Alibaba Wan · טקסט לווידאו · רץ על המעבד הראשי",
-        backend = Backend.CPU, availability = Availability.NEEDS_CONVERSION,
-        status = "בבדיקה על השרת. נפתח להורדה רק אחרי ריצה אמיתית מוצלחת.",
-        license = "Apache-2.0",
+        backend = Backend.CPU, availability = Availability.DOWNLOAD,
+        status = "רץ דרך stable-diffusion.cpp על המעבד. נבדק על שרת ב-480×832 (יצא שועל ברור); בגודל קטן יותר יצא רעש, לכן יש רק את הגודל שנבדק. על הטלפון עוד לא נמדד.",
+        license = "Apache-2.0 (מודל, מקודד טקסט); MIT (המפענח הקטן, stable-diffusion.cpp)",
+        files = listOf(
+            RemoteFile("Wan2.2-TI2V-5B-Q4_K_M.gguf", "$HF/QuantStack/Wan2.2-TI2V-5B-GGUF/resolve/main/Wan2.2-TI2V-5B-Q4_K_M.gguf",
+                3_433_116_000, "95b19697b7f98e65b0a543640e9ca7b4dfec32e2a6e3731e8e10708be52655e2"),
+            UMT5,
+            RemoteFile("taew2_2.safetensors", "https://github.com/madebyollin/taehv/raw/main/safetensors/taew2_2.safetensors",
+                22_848_048, "b84609b2a133d48434bd9636bfcb44bf05168dc436e2d3cecf26256faa1f5325"),
+        ),
+        presets = listOf(
+            WanPreset("normal", "רגיל", "480×832 לאורך, 17 פריימים, 20 צעדים, מפענח מהיר", 480, 832, 17, 20, 6f, 3f, false),
+        ),
+        fps = 24,
     )
 
     val MOBILEWAN = ModelSpec(
@@ -104,6 +117,8 @@ object Models {
         license = "BSD-3-Clause-Clear (קוד); כרטיס המודל: מחקר בלבד",
     )
 
-    val all = listOf(WAN21, NEODRAGON, WAN22_5B, MOBILEWAN)
+    val all = listOf(WAN21, WAN22_5B, NEODRAGON, MOBILEWAN)
+    /** Models the create screen offers. */
+    val creatable = listOf(WAN21, WAN22_5B, NEODRAGON)
     fun byId(id: String) = all.firstOrNull { it.id == id }
 }

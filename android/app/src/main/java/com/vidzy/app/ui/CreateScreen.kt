@@ -75,7 +75,7 @@ fun CreateScreen() {
     Screen("יצירת סרטון") {
         GradientText("וידאו מטקסט, בלי אינטרנט", 22.sp, Modifier.enter(0))
         Section(Modifier.enter(1), title = "מודל") {
-            Segmented(listOf(Models.WAN21, Models.NEODRAGON), spec, { it.title.substringBefore(" T2V") }) { modelId = it.id }
+            Segmented(Models.creatable, spec, { it.short }) { modelId = it.id; presetId = it.presets.firstOrNull()?.id ?: "draft" }
             Spacer(Modifier.height(6.dp))
             Text(if (isWan) "רץ על המעבד הראשי של הטלפון. סרטון קצר לוקח כמה דקות או יותר."
                  else "רץ על ה-NPU של הטלפון: 49 פריימים, 2 שניות.", color = C.Sub, fontSize = 12.sp)

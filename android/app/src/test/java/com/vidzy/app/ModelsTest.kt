@@ -23,10 +23,12 @@ class ModelsTest {
     }
 
     @Test fun wanPresetsFitTheModel() {
-        for (p in Models.WAN21.presets) {
-            assertEquals("${p.id} width", 0, p.width % 16)
-            assertEquals("${p.id} height", 0, p.height % 16)
-            assertEquals("${p.id} frames 4n+1", 1, p.frames % 4)
+        for (m in listOf(Models.WAN21, Models.WAN22_5B)) for (p in m.presets) {
+            // Wan 2.2 5B: 16x VAE and 2x2 patches -> multiples of 32; Wan 2.1: 8x VAE -> 16.
+            val mult = if (m == Models.WAN22_5B) 32 else 16
+            assertEquals("${m.id} ${p.id} width", 0, p.width % mult)
+            assertEquals("${m.id} ${p.id} height", 0, p.height % mult)
+            assertEquals("${m.id} ${p.id} frames 4n+1", 1, p.frames % 4)
         }
     }
 
@@ -37,5 +39,13 @@ class ModelsTest {
         assertTrue(m.graphs.isEmpty())
         assertEquals(Models.WAN21.files.map { it.url }, m.files.map { it.url })
         assertEquals(Models.WAN21.totalBytes, m.totalBytes)
+    }
+}
+
+class SharedFileTest {
+    @Test fun bothWanModelsUseTheSameTextEncoder() {
+        val a = Models.WAN21.files.first { it.name == Models.UMT5.name }
+        val b = Models.WAN22_5B.files.first { it.name == Models.UMT5.name }
+        assertEquals(a, b)
     }
 }

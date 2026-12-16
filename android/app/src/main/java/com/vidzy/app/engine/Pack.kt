@@ -148,6 +148,7 @@ object Packs {
         for ((i, f) in m.files.withIndex()) {
             val out = file(ctx, id, f.name)
             if (out.length() == f.size && verified(ctx, id, f)) continue
+            if (shareFrom(ctx, id, f)) { done += f.size; continue }
             if (out.length() > f.size) out.delete()
             var attempt = 0
             while (true) {
@@ -174,6 +175,30 @@ object Packs {
         file(ctx, id, "manifest.json.new").renameTo(file(ctx, id, "manifest.json"))
         L.i("download", "pack $id ready")
         tick.intValue++
+    }
+
+    /**
+     * The same file (same size and SHA-256, already checked) in another pack, e.g. the umT5 text
+     * encoder both Wan models use: hard-linked instead of downloaded again. Deleting one pack
+     * leaves the other's copy intact.
+     */
+    private fun shareFrom(ctx: Context, id: String, f: PackFile): Boolean {
+        val sha = f.sha256 ?: return false
+        val root = File(ctx.filesDir, "packs")
+        val src = root.listFiles()?.filter { it.isDirectory && it.name != id }?.map { File(it, f.name) }?.firstOrNull { cand ->
+            cand.length() == f.size && File(cand.parentFile, ".ok_${f.name}").let { it.exists() && it.readText() == "${f.size}:$sha" }
+        } ?: return false
+        val out = file(ctx, id, f.name)
+        out.delete()
+        return try {
+            android.system.Os.link(src.absolutePath, out.absolutePath)
+            File(dir(ctx, id), ".ok_${f.name}").writeText("${f.size}:$sha")
+            L.i("download", "${f.name}: linked from ${src.parentFile?.name} (no download)")
+            true
+        } catch (e: Exception) {
+            L.w("download", "${f.name}: could not link from ${src.parentFile?.name}: ${e.message}")
+            false
+        }
     }
 
     /** SHA-256 check, remembered per file (a marker with the size and hash) so it runs once. */

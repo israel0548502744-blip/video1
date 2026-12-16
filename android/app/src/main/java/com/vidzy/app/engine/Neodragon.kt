@@ -55,38 +55,8 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
 
     data class Progress(val step: String, val fraction: Float, val detail: String)
 
-    /**
-     * Heat guard between diffusion steps (ThermalGuard): pause while the battery or the forecast is
-     * too hot, honestly shown as "cooling"; stop when Android reports critical heat, or after
-     * [MAX_COOL_MS] without cooling down.
-     */
-    private fun thermalGate(run: Run, checkCancel: () -> Unit, onProgress: (Progress) -> Unit, step: String, fraction: Float) {
-        var r = Sensors.reading()
-        when (ThermalGuard.decide(r, paused = false)) {
-            ThermalGuard.Action.RUN -> return
-            ThermalGuard.Action.STOP -> throw ThermalStop("הטלפון חם מדי (${Sensors.thermalName(r.status)}). כדאי לחכות שיתקרר")
-            ThermalGuard.Action.PAUSE -> {}
-        }
-        L.w("thermal", "pausing: ${ThermalGuard.reason(r)}", run.id,
-            mapOf("battery_c" to r.batteryC, "headroom" to r.headroom, "status" to r.status, "charging" to r.charging))
-        run.stage("המתנה לקירור", ThermalGuard.reason(r)) {
-            val until = System.currentTimeMillis() + MAX_COOL_MS
-            while (true) {
-                onProgress(Progress(step, fraction, "עוצר לקירור: ${ThermalGuard.reason(r)}" +
-                    if (r.charging) ". כדאי לנתק את המטען" else ""))
-                checkCancel()
-                Thread.sleep(3000)
-                r = Sensors.reading()
-                when (ThermalGuard.decide(r, paused = true)) {
-                    ThermalGuard.Action.RUN -> break
-                    ThermalGuard.Action.STOP -> throw ThermalStop("הטלפון חם מדי (${Sensors.thermalName(r.status)}). כדאי לחכות שיתקרר")
-                    ThermalGuard.Action.PAUSE -> if (System.currentTimeMillis() > until)
-                        throw ThermalStop("הטלפון לא התקרר תוך ${MAX_COOL_MS / 60_000} דקות. אפשר להמשיך מאותה נקודה אחר כך")
-                }
-            }
-        }
-        L.i("thermal", "cooled down (battery %.1f°C), continuing".format(r.batteryC), run.id)
-    }
+    private fun thermalGate(run: Run, checkCancel: () -> Unit, onProgress: (Progress) -> Unit, step: String, fraction: Float) =
+        HeatGate.check(run, checkCancel, MAX_COOL_MS) { msg -> onProgress(Progress(step, fraction, msg)) }
 
     fun generate(req: GenRequest, run: Run, out: File, checkCancel: () -> Unit, onProgress: (Progress) -> Unit): GenResult {
         AppAssets.load(packDir)

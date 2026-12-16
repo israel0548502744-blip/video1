@@ -1,12 +1,13 @@
 name: Build Vidzy APK
 
-# Builds the app and runs the tests on every push to the app. The Neodragon model is NOT in the
-# APK: it is installed from inside the app (Models tab).
+# Builds the app and runs the tests on every push to the app. No model is in the APK: models are
+# installed from inside the app (Models tab). The native part (stable-diffusion.cpp for Wan) is
+# built from source with the NDK.
 on:
   workflow_dispatch:
   push:
     branches: ["**"]
-    paths: ["android/**", ".github/workflows/build-apk.yml"]
+    paths: ["android/**", "native/**", ".github/workflows/build-apk.yml"]
 
 permissions:
   contents: write
@@ -14,7 +15,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
     env:
       BUILD_NUMBER: ${{ github.run_number }}
     steps:
@@ -26,6 +27,17 @@ jobs:
           java-version: "17"
 
       - uses: gradle/actions/setup-gradle@v4
+
+      - name: Install the NDK and CMake the build pins
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" "cmake;3.31.6" > /dev/null
+
+      - name: Cache the native build
+        uses: actions/cache@v4
+        with:
+          path: |
+            android/app/src/main/cpp/third_party
+            android/app/.cxx
+          key: native-${{ hashFiles('native/fetch_sdcpp.sh', 'android/app/src/main/cpp/**/*.cpp', 'android/app/src/main/cpp/CMakeLists.txt') }}
 
       - name: Build APK and run tests
         run: |
@@ -41,7 +53,7 @@ jobs:
           TAG: apk-${{ github.run_number }}
           BRANCH: ${{ github.ref_name }}
         run: |
-          printf 'מתקינים את Vidzy.apk בטלפון (לאשר התקנה ממקור לא ידוע).\nבדיקה ראשונה: מסך מדידה, בדיקת NPU, 3 ריצות.\nנבנה מהענף %s, גרסה %s.\n' "$BRANCH" "${GITHUB_SHA::7}" > notes.txt
+          printf 'מתקינים את Vidzy.apk בטלפון (לאשר התקנה ממקור לא ידוע).\nבדיקה: מסך מודלים, להוריד את Wan 2.1, ואז מדידה של Wan 2.1 בטיוטה, ריצה אחת.\nנבנה מהענף %s, גרסה %s.\n' "$BRANCH" "${GITHUB_SHA::7}" > notes.txt
           gh release create "$TAG" Vidzy.apk --target "${{ github.sha }}" \
             --title "Vidzy בנייה ${{ github.run_number }}" --notes-file notes.txt --latest
 

@@ -14,6 +14,11 @@ import com.vidzy.app.engine.GenResult
 import com.vidzy.app.engine.Neodragon
 import com.vidzy.app.engine.Packs
 import com.vidzy.app.engine.Quality
+import com.vidzy.app.engine.ModelSpec
+import com.vidzy.app.engine.Models
+import com.vidzy.app.engine.WanEngine
+import com.vidzy.app.engine.WanPreset
+import com.vidzy.app.engine.WanRequest
 import com.vidzy.app.log.L
 import com.vidzy.app.log.Mem
 import com.vidzy.app.log.RunRec
@@ -35,12 +40,15 @@ enum class JobKind(val he: String) { GENERATE("יצירת סרטון"), BENCHMAR
 
 /** What the running job is doing now, for the screens and the notification. */
 data class JobState(val kind: JobKind, val step: String = "", val fraction: Float = 0f, val detail: String = "",
-                    val index: Int = 0, val count: Int = 1, val startedAt: Long = System.currentTimeMillis())
+                    val index: Int = 0, val count: Int = 1, val startedAt: Long = System.currentTimeMillis(),
+                    /** Which model's step list the progress screen shows. */
+                    val model: String = Packs.NEODRAGON)
 
 /** What the benchmark measures. */
 enum class BenchTarget(val he: String, val detail: String) {
     CANARY("בדיקת NPU", "גרף קטן מקומפל ל-NPU, טעינה ו-20 הרצות"),
     NEODRAGON("Neodragon מלא", "אותו פרומפט ואותו seed בכל ריצה"),
+    WAN21("Wan 2.1 מלא", "על המעבד הראשי; אותו פרומפט ואותו seed בכל ריצה"),
 }
 
 /**
@@ -63,6 +71,18 @@ object Jobs {
     /** Kept between runs, so a second run finds its graphs already loaded ("warm"). */
     private var engine: Neodragon? = null
     private var enginePack: String? = null
+    /** Wan engines by model id; each holds its native context between runs. */
+    private val wan = HashMap<String, WanEngine>()
+
+    private fun wanFor(ctx: Context, spec: ModelSpec): WanEngine {
+        if (Packs.state(ctx, spec.id) !is Packs.State.Ready) throw IllegalStateException("המודל ${spec.title} לא מותקן. אפשר להוריד אותו במסך המודלים")
+        return wan.getOrPut(spec.id) { WanEngine(spec, Packs.dir(ctx, spec.id)) }
+    }
+
+    private fun closeAll() {
+        engine?.close(); engine = null; enginePack = null
+        wan.values.forEach { it.close() }; wan.clear()
+    }
 
     val busy get() = active != null
 
@@ -103,8 +123,8 @@ object Jobs {
     /** Frees loaded graphs when the app is idle and Android asks for memory back. */
     fun trim(level: Int) {
         if (busy) return
-        engine?.let { L.i("job", "trim memory (level $level): closing loaded graphs"); it.close() }
-        engine = null; enginePack = null
+        if (engine != null || wan.isNotEmpty()) L.i("job", "trim memory (level $level): closing loaded models")
+        closeAll()
     }
 
     private fun videoFile(ctx: Context, runId: String) = File(ctx.filesDir, "videos/$runId.mp4")
@@ -149,11 +169,33 @@ object Jobs {
         }
     }
 
+    /** Wan on the CPU: no resume (one native call), the same reports and heat guard. */
+    fun generateWan(ctx: Context, spec: ModelSpec, prompt: String, seed: Long, preset: WanPreset) = launch(ctx, JobKind.GENERATE) {
+        val params = mapOf("prompt" to Prefs.promptForLog(prompt), "seed" to seed, "preset" to preset.id,
+            "size" to "${preset.width}x${preset.height}", "frames" to preset.frames, "steps" to preset.steps, "mode" to "text")
+        val (rec, res) = Runs.track("generate", spec.id, params) { run ->
+            withContext(Dispatchers.Default) {
+                engine?.close(); engine = null; enginePack = null  // the NPU graphs are not needed meanwhile
+                wanFor(ctx, spec).generate(WanRequest(prompt, seed, preset), run, videoFile(ctx, run.id), cancelCheck()) { p ->
+                    update(JobState(JobKind.GENERATE, p.step, p.fraction, p.detail, model = spec.id))
+                }
+            }
+        }
+        lastRun = rec
+        afterFailure(rec)
+        if (res != null) lastVideo = res
+        else message = when (rec.status) {
+            Status.THERMAL -> rec.error?.substringAfter(": ") ?: rec.status.he
+            Status.CANCELLED -> "היצירה בוטלה"
+            else -> friendly(rec)
+        }
+    }
+
     /** Out of memory: close every loaded graph so the app stays alive, and say so plainly. */
     private fun afterFailure(rec: RunRec) {
         if (rec.error?.startsWith("OutOfMemoryError") == true) {
             L.e("memory", "out of memory in '${rec.failedStage}': closing the engine", run = rec.id)
-            engine?.close(); engine = null; enginePack = null
+            closeAll()
             System.gc()
         }
     }
@@ -172,7 +214,7 @@ object Jobs {
      */
     fun benchmark(ctx: Context, target: BenchTarget, count: Int, quality: Quality, cooldownSec: Int) = launch(ctx, JobKind.BENCHMARK) {
         L.i("bench", "start ${target.name} x$count (${quality.name}), thermal ${Sensors.thermalName()}, battery ${Sensors.battery().percent}%")
-        if (target == BenchTarget.NEODRAGON) { engine?.close(); engine = null; enginePack = null }
+        if (target != BenchTarget.CANARY) closeAll()
         for (i in 0 until count) {
             coroutineContext.ensureActive()
             if (i > 0 && cooldownSec > 0) {
@@ -182,7 +224,7 @@ object Jobs {
             val params = mapOf("mode" to target.name.lowercase(), "series_index" to i + 1, "series_count" to count,
                 "cold" to (i == 0), "quality" to quality.name, "seed" to BENCH_SEED, "prompt" to Prefs.promptForLog(BENCH_PROMPT),
                 "avail_mb" to Mem.availMb())
-            val (rec, res) = Runs.track("benchmark", if (target == BenchTarget.CANARY) "canary" else "neodragon", params) { run ->
+            val (rec, res) = Runs.track("benchmark", when (target) { BenchTarget.CANARY -> "canary"; BenchTarget.NEODRAGON -> "neodragon"; BenchTarget.WAN21 -> Models.WAN21.id }, params) { run ->
                 withContext(Dispatchers.Default) {
                     when (target) {
                         BenchTarget.CANARY -> {
@@ -204,6 +246,12 @@ object Jobs {
                             videoFile(ctx, run.id), cancelCheck()) { p ->
                             update(JobState(JobKind.BENCHMARK, p.step, p.fraction, p.detail, i, count))
                         }.also { lastVideo = it }
+                        BenchTarget.WAN21 -> {
+                            val preset = Models.WAN21.presets.first { it.id == (if (quality == Quality.DRAFT) "draft" else "normal") }
+                            wanFor(ctx, Models.WAN21).generate(WanRequest(BENCH_PROMPT, BENCH_SEED, preset), run, videoFile(ctx, run.id), cancelCheck()) { p ->
+                                update(JobState(JobKind.BENCHMARK, p.step, p.fraction, p.detail, i, count, model = Models.WAN21.id))
+                            }.also { lastVideo = it }
+                        }
                     }
                 }
             }
@@ -217,9 +265,26 @@ object Jobs {
 
     // ---- packs -----------------------------------------------------------------------------
 
+    /** A model whose files come from fixed addresses (Wan): the manifest is built into the app. */
+    fun downloadModel(ctx: Context, spec: ModelSpec) = launch(ctx, JobKind.DOWNLOAD) {
+        closeAll()
+        withContext(Dispatchers.IO) {
+            Packs.downloadManifest(ctx, spec.id, spec.manifestJson(), null, { cancelFlag }) { p ->
+                update(JobState(JobKind.DOWNLOAD, p.file, p.done.toFloat() / p.total, "${p.done shr 20} / ${p.total shr 20} MB",
+                    p.fileIndex, p.files))
+            }
+        }
+        message = "המודל הותקן: ${spec.title}"
+    }
+
+    fun deleteModel(ctx: Context, id: String) {
+        if (busy) return
+        closeAll(); Packs.delete(ctx, id)
+    }
+
     fun download(ctx: Context, url: String) = launch(ctx, JobKind.DOWNLOAD) {
         if (url.isBlank()) throw IllegalStateException("צריך כתובת של חבילת המודל")
-        engine?.close(); engine = null; enginePack = null
+        closeAll()
         withContext(Dispatchers.IO) {
             Packs.download(ctx, Packs.NEODRAGON, url, { cancelFlag }) { p ->
                 update(JobState(JobKind.DOWNLOAD, p.file, p.done.toFloat() / p.total, "${p.done shr 20} / ${p.total shr 20} MB",

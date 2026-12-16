@@ -48,7 +48,8 @@ data class GraphSpec(val name: String, val onnx: String, val bin: String, val in
     fun input(n: String) = inputs.firstOrNull { it.name == n }
 }
 
-data class PackFile(val name: String, val size: Long, val sha256: String?)
+/** [url]: where the file comes from when it isn't next to manifest.json (e.g. straight from Hugging Face). */
+data class PackFile(val name: String, val size: Long, val sha256: String?, val url: String? = null)
 
 /**
  * A model pack's manifest (manifest.json, written by convert/make_pack.py). It says which files
@@ -63,9 +64,9 @@ class Manifest(val json: JSONObject) {
     val qairt: String = json.optString("qairt", "")
     val license: String = json.optString("license", "")
     val files: List<PackFile> = json.getJSONArray("files").let { a ->
-        (0 until a.length()).map { a.getJSONObject(it) }.map { PackFile(it.getString("name"), it.getLong("size"), it.optString("sha256").ifEmpty { null }) }
+        (0 until a.length()).map { a.getJSONObject(it) }.map { PackFile(it.getString("name"), it.getLong("size"), it.optString("sha256").ifEmpty { null }, it.optString("url").ifEmpty { null }) }
     }
-    val graphs: Map<String, GraphSpec> = json.getJSONObject("graphs").let { g ->
+    val graphs: Map<String, GraphSpec> = (json.optJSONObject("graphs") ?: JSONObject()).let { g ->
         g.keys().asSequence().associateWith { k ->
             val o = g.getJSONObject(k)
             fun list(key: String) = o.getJSONArray(key).let { a -> (0 until a.length()).map { IoSpec.parse(a.getJSONObject(it)) } }
@@ -128,6 +129,14 @@ object Packs {
         val base = baseUrl.trimEnd('/')
         L.i("download", "pack $id: fetching manifest")
         val mText = String(fetchSmall("$base/manifest.json"))
+        downloadManifest(ctx, id, mText, base, cancelled, onProgress)
+    }
+
+    /**
+     * Downloads every file the manifest [mText] lists: from its own `url`, or else from
+     * `<base>/<name>`. The manifest is saved only once every file is complete and checked.
+     */
+    fun downloadManifest(ctx: Context, id: String, mText: String, base: String?, cancelled: () -> Boolean, onProgress: (Progress) -> Unit) {
         val m = Manifest.parse(mText)
         require(m.id == id) { "החבילה בכתובת היא '${m.id}', לא '$id'" }
         val free = ctx.filesDir.usableSpace
@@ -146,7 +155,7 @@ object Packs {
                 try {
                     val before = out.length()
                     if (before > 0) L.i("download", "resume ${f.name} at ${before shr 20} MB")
-                    fetchTo("$base/${f.name}", out, f.size, cancelled) { n -> onProgress(Progress(f.name, i, m.files.size, done + n, m.totalBytes)) }
+                    fetchTo(f.url ?: "$base/${f.name}", out, f.size, cancelled) { n -> onProgress(Progress(f.name, i, m.files.size, done + n, m.totalBytes)) }
                     done += f.size - before
                     break
                 } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }

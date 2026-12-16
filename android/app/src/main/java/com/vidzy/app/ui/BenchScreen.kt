@@ -40,7 +40,13 @@ fun BenchScreen() {
     var quality by rememberSaveable { mutableStateOf(Quality.DRAFT) }
     val tick = Runs.tick.intValue
     val runs by produceState(emptyList<RunRec>(), tick) { value = withContext(Dispatchers.IO) { Runs.all() } }
-    val packReady = remember(Packs.tick.intValue) { Packs.state(ctx, Packs.NEODRAGON) is Packs.State.Ready }
+    val packReady = remember(Packs.tick.intValue, target) {
+        when (target) {
+            BenchTarget.CANARY -> true
+            BenchTarget.NEODRAGON -> Packs.state(ctx, Packs.NEODRAGON) is Packs.State.Ready
+            BenchTarget.WAN21 -> Packs.state(ctx, com.vidzy.app.engine.Models.WAN21.id) is Packs.State.Ready
+        }
+    }
     val busy = Jobs.active
 
     Screen("מדידת מהירות") {
@@ -52,10 +58,13 @@ fun BenchScreen() {
                 Segmented(BenchTarget.entries, target, { it.he }) { target = it }
                 Spacer(Modifier.height(6.dp))
                 Text(target.detail, color = C.Sub, fontSize = 12.sp)
-                if (target == BenchTarget.NEODRAGON) {
+                if (target != BenchTarget.CANARY) {
                     Spacer(Modifier.height(10.dp))
                     Segmented(Quality.entries, quality, { it.he }) { quality = it }
                     Spacer(Modifier.height(4.dp))
+                    if (target == BenchTarget.WAN21) com.vidzy.app.engine.Models.WAN21.presets
+                        .firstOrNull { it.id == if (quality == Quality.DRAFT) "draft" else "normal" }
+                        ?.let { Text(it.detail, color = C.Sub, fontSize = 12.sp); Spacer(Modifier.height(4.dp)) }
                     Text("פרומפט קבוע: \"${Jobs.BENCH_PROMPT}\" · seed ${Jobs.BENCH_SEED}", color = C.Faint, fontSize = 11.sp)
                     if (!packReady) {
                         Spacer(Modifier.height(8.dp))
@@ -74,12 +83,12 @@ fun BenchScreen() {
                 Text("הריצה הראשונה נמדדת \"קרה\" (טעינת המודל מאפס), השאר \"חמות\".", color = C.Faint, fontSize = 11.sp)
             }
             PrimaryButton("התחלת מדידה", Modifier.fillMaxWidth(), icon = Icons.Rounded.PlayArrow,
-                enabled = busy == null && (target == BenchTarget.CANARY || packReady)) {
+                enabled = busy == null && packReady) {
                 Jobs.benchmark(ctx, target, count, quality, cooldown)
             }
         }
 
-        val model = if (target == BenchTarget.CANARY) "canary" else "neodragon"
+        val model = when (target) { BenchTarget.CANARY -> "canary"; BenchTarget.NEODRAGON -> "neodragon"; BenchTarget.WAN21 -> com.vidzy.app.engine.Models.WAN21.id }
         val mine = runs.filter { it.kind == "benchmark" && it.model == model }.sortedByDescending { it.start }
         if (mine.isEmpty()) Section(title = "תוצאות") { Text("עוד אין מדידות של ${target.he}.", color = C.Sub, fontSize = 13.sp) }
         else {

@@ -44,6 +44,8 @@ import com.vidzy.app.engine.Gallery
 import com.vidzy.app.engine.Neodragon
 import com.vidzy.app.engine.Packs
 import com.vidzy.app.engine.Quality
+import com.vidzy.app.engine.Models
+import com.vidzy.app.engine.WanEngine
 import com.vidzy.app.log.Export
 import com.vidzy.app.log.L
 
@@ -54,8 +56,13 @@ fun CreateScreen() {
     var seedText by rememberSaveable { mutableStateOf("42") }
     var quality by rememberSaveable { mutableStateOf(Quality.DRAFT) }
     var image by remember { mutableStateOf<Bitmap?>(null) }
+    var modelId by rememberSaveable { mutableStateOf(Models.WAN21.id) }
+    var presetId by rememberSaveable { mutableStateOf("draft") }
+    val spec = Models.byId(modelId) ?: Models.WAN21
+    val isWan = spec.presets.isNotEmpty()
+    val preset = spec.presets.firstOrNull { it.id == presetId } ?: spec.presets.firstOrNull()
     val packTick = Packs.tick.intValue
-    val ready = remember(packTick, Jobs.active) { Packs.state(ctx, Packs.NEODRAGON) is Packs.State.Ready }
+    val ready = remember(packTick, Jobs.active, modelId) { Packs.state(ctx, spec.id) is Packs.State.Ready }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) image = runCatching {
@@ -67,10 +74,15 @@ fun CreateScreen() {
 
     Screen("יצירת סרטון") {
         GradientText("וידאו מטקסט, בלי אינטרנט", 22.sp, Modifier.enter(0))
-        Text("Neodragon רץ על ה-NPU של הטלפון: 49 פריימים, 2 שניות.", color = C.Sub, fontSize = 13.sp)
+        Section(Modifier.enter(1), title = "מודל") {
+            Segmented(listOf(Models.WAN21, Models.NEODRAGON), spec, { it.title.substringBefore(" T2V") }) { modelId = it.id }
+            Spacer(Modifier.height(6.dp))
+            Text(if (isWan) "רץ על המעבד הראשי של הטלפון. סרטון קצר לוקח כמה דקות או יותר."
+                 else "רץ על ה-NPU של הטלפון: 49 פריימים, 2 שניות.", color = C.Sub, fontSize = 12.sp)
+        }
 
         if (!ready) Section(Modifier.enter(1)) {
-            NavRow(Icons.Rounded.Download, "המודל עוד לא מותקן", "הורדה או ייבוא במסך המודלים") { Nav.go(Tab.MODELS) }
+            NavRow(Icons.Rounded.Download, "המודל עוד לא מותקן", "${Fmt.ltr(spec.title)}: הורדה במסך המודלים") { Nav.go(Tab.MODELS) }
         }
 
         ChargingWarning()
@@ -82,7 +94,8 @@ fun CreateScreen() {
                     color = C.Sub, fontSize = 13.sp)
                 Spacer(Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    PrimaryButton("להמשיך", Modifier.weight(1f), icon = Icons.Rounded.PlayArrow, enabled = ready) { Jobs.resume(ctx) }
+                    PrimaryButton("להמשיך", Modifier.weight(1f), icon = Icons.Rounded.PlayArrow,
+                        enabled = Packs.state(ctx, Packs.NEODRAGON) is Packs.State.Ready) { Jobs.resume(ctx) }
                     SoftButton("למחוק", Modifier.weight(1f), icon = Icons.Rounded.Close) { Jobs.dropPending(ctx) }
                 }
             }
@@ -98,11 +111,17 @@ fun CreateScreen() {
                 Text("המודל מבין אנגלית בלבד.", color = C.Faint, fontSize = 12.sp)
             }
             Section(Modifier.enter(3), title = "איכות") {
-                Segmented(Quality.entries, quality, { it.he }) { quality = it }
-                Spacer(Modifier.height(6.dp))
-                Text(quality.detail, color = C.Sub, fontSize = 12.sp)
+                if (isWan && preset != null) {
+                    Segmented(spec.presets, preset, { it.he }) { presetId = it.id }
+                    Spacer(Modifier.height(6.dp))
+                    Text(preset.detail, color = C.Sub, fontSize = 12.sp)
+                } else {
+                    Segmented(Quality.entries, quality, { it.he }) { quality = it }
+                    Spacer(Modifier.height(6.dp))
+                    Text(quality.detail, color = C.Sub, fontSize = 12.sp)
+                }
             }
-            Section(Modifier.enter(4), title = "תמונת פתיחה (לא חובה)") {
+            if (!isWan) Section(Modifier.enter(4), title = "תמונת פתיחה (לא חובה)") {
                 val img = image
                 if (img == null) SoftButton("בחירת תמונה", Modifier.fillMaxWidth(), icon = Icons.Rounded.Image) {
                     pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -124,7 +143,9 @@ fun CreateScreen() {
             }
             PrimaryButton("יצירה", Modifier.fillMaxWidth(), icon = Icons.Rounded.AutoAwesome,
                 enabled = ready && prompt.isNotBlank() && running == null) {
-                Jobs.generate(ctx, prompt.trim(), seedText.toLongOrNull() ?: 42L, quality, image)
+                val seed = seedText.toLongOrNull() ?: 42L
+                if (isWan && preset != null) Jobs.generateWan(ctx, spec, prompt.trim(), seed, preset)
+                else Jobs.generate(ctx, prompt.trim(), seed, quality, image)
             }
             if (running != null) Text("רצה עכשיו משימה אחרת: ${running.kind.he}", color = C.Sub, fontSize = 12.sp)
         }
@@ -162,8 +183,9 @@ private fun GenerateProgress() {
             }
         }
         Spacer(Modifier.height(12.dp))
-        val idx = Neodragon.STEPS.indexOfFirst { it.first == s.step }
-        Neodragon.STEPS.forEachIndexed { i, (_, label) ->
+        val steps = if (s.model == Packs.NEODRAGON) Neodragon.STEPS else WanEngine.STEPS
+        val idx = steps.indexOfFirst { it.first == s.step }
+        steps.forEachIndexed { i, (_, label) ->
             StepRow(label, when { idx < 0 -> StepState.PENDING; i < idx -> StepState.DONE; i == idx -> StepState.ACTIVE; else -> StepState.PENDING },
                 if (i == idx) s.detail.ifBlank { null } else null)
         }

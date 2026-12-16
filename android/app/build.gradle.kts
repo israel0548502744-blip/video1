@@ -18,7 +18,13 @@ android {
         ndk { abiFilters += "arm64-v8a" }
         // The QNN runtime version below, shown in reports (ORT reports its own version itself).
         buildConfigField("String", "QNN_VERSION", "\"2.51.0\"")
+        buildConfigField("String", "SDCPP_COMMIT", "\"25168e5\"")
+        externalNativeBuild { cmake { arguments += listOf("-DANDROID_STL=c++_static", "-DCMAKE_BUILD_TYPE=Release") } }
     }
+
+    // Wan runs on the CPU through stable-diffusion.cpp (MIT), built from source with the NDK.
+    ndkVersion = "27.2.12479018"
+    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.31.6" } }
 
     buildTypes {
         release {
@@ -65,6 +71,12 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
 }
+
+// Fetches stable-diffusion.cpp at the pinned commit before the native build (a no-op once present).
+val fetchSdcpp by tasks.registering(Exec::class) {
+    commandLine("bash", rootProject.file("../native/fetch_sdcpp.sh").absolutePath)
+}
+tasks.matching { it.name.startsWith("configureCMake") || it.name.startsWith("buildCMake") }.configureEach { dependsOn(fetchSdcpp) }
 
 dependencies {
     // ONNX Runtime with the Qualcomm QNN execution provider, the same pair Sculpzy runs TripoSG with.

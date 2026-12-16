@@ -90,6 +90,25 @@ IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
 OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN
 IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.```
 
+## stable-diffusion.cpp and ggml (native, built from source into libvidzy_sd.so)
+
+stable-diffusion.cpp by leejet, commit 25168e5e7ed004ebe3de90a877b0b1bd98217a91, MIT License,
+Copyright (c) 2023 leejet. It includes ggml (leejet/ggml fork), MIT License, Copyright (c) 2023-2026
+The ggml authors. The sources are fetched by native/fetch_sdcpp.sh and are not in this repository;
+the full MIT text ships with them (LICENSE, ggml/LICENSE) and must be shown in the app before a
+public release.
+
+## Wan model files (downloaded by the app, not in the APK)
+
+| file | source | license (per the Hugging Face / GitHub page, to be confirmed with evidence) |
+|---|---|---|
+| Wan2.1-T2V-1.3B-Q8_0.gguf | samuelchristlie/Wan2.1-T2V-1.3B-GGUF (a GGUF of Wan-AI/Wan2.1-T2V-1.3B) | Apache-2.0 |
+| umt5-xxl-encoder-Q4_K_M.gguf | city96/umt5-xxl-encoder-gguf (google/umt5-xxl encoder) | Apache-2.0 |
+| wan_2.1_vae.safetensors | Comfy-Org/Wan_2.1_ComfyUI_repackaged (Wan-AI VAE) | Apache-2.0 (Wan) |
+| taew2_1.safetensors | madebyollin/taehv | MIT, Copyright (c) 2025 Ollin Boer Bohan |
+
+Before any public release, copy each license page into docs/legal-evidence/.
+
 ## Rubik font (app/src/main/res/font/rubik.ttf)
 
 Copyright 2015 The Rubik Project Authors. SIL Open Font License 1.1 (https://openfontlicense.org).

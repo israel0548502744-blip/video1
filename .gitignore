@@ -7,3 +7,5 @@ android/.kotlin/
 .idea/
 __pycache__/
 pack/
+android/app/src/main/cpp/third_party/
+android/app/.cxx/

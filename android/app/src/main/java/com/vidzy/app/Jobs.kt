@@ -7,6 +7,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.vidzy.app.engine.Checkpoint
+import com.vidzy.app.engine.Dl
 import com.vidzy.app.engine.Canary
 import com.vidzy.app.engine.Probe
 import com.vidzy.app.engine.GenRequest
@@ -91,11 +92,13 @@ object Jobs {
         cancelFlag = false
         message = null
         active = JobState(kind)
-        WorkService.start(ctx, kind)
+        val service = WorkService.start(ctx, kind)
         job = scope.launch {
             try { body() }
             catch (e: Throwable) { L.e("job", "${kind.name} failed: ${e.message}", e); message = e.message ?: e.toString() }
-            finally { active = null; WorkService.stop(ctx) }
+            // The service is let go before the next job can start, so a new job's service is never
+            // stopped by the one that just ended.
+            finally { WorkService.stop(ctx, service); active = null }
         }
     }
 
@@ -106,7 +109,11 @@ object Jobs {
         job?.cancel()
     }
 
-    private fun update(s: JobState) { active = s; WorkService.progress(s) }
+    /** A NaN or out-of-range fraction (e.g. a 0-byte total) would break the progress ring and bar. */
+    private fun update(s: JobState) {
+        val c = if (s.fraction.isNaN() || s.fraction !in 0f..1f) s.copy(fraction = Dl.clamp(s.fraction)) else s
+        active = c; WorkService.progress(c)
+    }
 
     private fun cancelCheck(): () -> Unit = { if (cancelFlag) throw kotlinx.coroutines.CancellationException("בוטל") }
 
@@ -142,7 +149,12 @@ object Jobs {
 
     fun resume(ctx: Context) {
         val cp = pending ?: return
-        runGenerate(ctx, GenRequest(cp.prompt, cp.seed, Quality.valueOf(cp.quality), null, resume = cp), false)
+        // A checkpoint from another app version may name a quality that no longer exists.
+        val quality = Quality.entries.firstOrNull { it.name == cp.quality } ?: run {
+            L.w("resume", "checkpoint has unknown quality '${cp.quality}', dropped")
+            dropPending(ctx); message = "אי אפשר להמשיך את היצירה הקודמת בגרסה הזאת. אפשר להתחיל אותה מחדש"; return
+        }
+        runGenerate(ctx, GenRequest(cp.prompt, cp.seed, quality, null, resume = cp), false)
     }
 
     private fun runGenerate(ctx: Context, req: GenRequest, fromImage: Boolean) = launch(ctx, JobKind.GENERATE) {
@@ -270,7 +282,7 @@ object Jobs {
         closeAll()
         withContext(Dispatchers.IO) {
             Packs.downloadManifest(ctx, spec.id, spec.manifestJson(), null, { cancelFlag }) { p ->
-                update(JobState(JobKind.DOWNLOAD, p.file, p.done.toFloat() / p.total, "${p.done shr 20} / ${p.total shr 20} MB",
+                update(JobState(JobKind.DOWNLOAD, p.file, Dl.fraction(p.done, p.total), "${p.done shr 20} / ${p.total shr 20} MB",
                     p.fileIndex, p.files))
             }
         }
@@ -287,7 +299,7 @@ object Jobs {
         closeAll()
         withContext(Dispatchers.IO) {
             Packs.download(ctx, Packs.NEODRAGON, url, { cancelFlag }) { p ->
-                update(JobState(JobKind.DOWNLOAD, p.file, p.done.toFloat() / p.total, "${p.done shr 20} / ${p.total shr 20} MB",
+                update(JobState(JobKind.DOWNLOAD, p.file, Dl.fraction(p.done, p.total), "${p.done shr 20} / ${p.total shr 20} MB",
                     p.fileIndex, p.files))
             }
         }
@@ -297,8 +309,8 @@ object Jobs {
     fun import(ctx: Context, tree: Uri) = launch(ctx, JobKind.IMPORT) {
         engine?.close(); engine = null; enginePack = null
         withContext(Dispatchers.IO) {
-            Packs.importFolder(ctx, Packs.NEODRAGON, tree) { p ->
-                update(JobState(JobKind.IMPORT, p.file, p.done.toFloat() / p.total, "${p.done shr 20} / ${p.total shr 20} MB",
+            Packs.importFolder(ctx, Packs.NEODRAGON, tree, { cancelFlag }) { p ->
+                update(JobState(JobKind.IMPORT, p.file, Dl.fraction(p.done, p.total), "${p.done shr 20} / ${p.total shr 20} MB",
                     p.fileIndex, p.files))
             }
         }

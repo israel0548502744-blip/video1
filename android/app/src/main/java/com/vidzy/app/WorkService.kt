@@ -21,20 +21,41 @@ class WorkService : Service() {
     companion object {
         private const val CHANNEL = "work"
         private const val ID = 1
-        private var instance: WorkService? = null
-        private var kind: JobKind = JobKind.GENERATE
+        /** Android drops notification updates sent faster than about 10 a second; one a second is plenty. */
+        private const val NOTIFY_EVERY_MS = 1000L
+        @Volatile private var instance: WorkService? = null
+        @Volatile private var kind: JobKind = JobKind.GENERATE
+        private val lock = Any()
+        private var lastToken = 0
+        /** The job the service is running for; 0 = none (it should stop as soon as it has started). */
+        private var wanted = 0
 
-        fun start(ctx: Context, k: JobKind) {
+        /** Starts the service for a job; give the returned token to [stop] when the job ends. */
+        fun start(ctx: Context, k: JobKind): Int = synchronized(lock) {
             kind = k
+            wanted = ++lastToken
             runCatching { ctx.startForegroundService(Intent(ctx, WorkService::class.java)) }
                 .onFailure { L.w("service", "could not start foreground service: ${it.message}") }
+            wanted
         }
 
-        fun stop(ctx: Context) { runCatching { ctx.stopService(Intent(ctx, WorkService::class.java)) } }
+        /**
+         * Stops the service of the job with [token]. A job that fails at once can end before Android
+         * has created the service; stopping it then, before it calls startForeground, makes Android
+         * kill the app. So in that case the service stops itself right after starting.
+         */
+        fun stop(ctx: Context, token: Int) = synchronized(lock) {
+            if (token != wanted) return@synchronized  // a newer job owns the service now
+            wanted = 0
+            if (instance != null) runCatching { ctx.stopService(Intent(ctx, WorkService::class.java)) }
+        }
 
         fun progress(s: JobState) {
             val svc = instance ?: return
-            svc.getSystemService(NotificationManager::class.java).notify(ID, svc.build(s))
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - svc.lastNotify < NOTIFY_EVERY_MS) return
+            svc.lastNotify = now
+            runCatching { svc.getSystemService(NotificationManager::class.java)?.notify(ID, svc.build(s)) }
         }
     }
 
@@ -44,7 +65,6 @@ class WorkService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        instance = this
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "עבודה ברקע", NotificationManager.IMPORTANCE_LOW))
         val type = if (kind == JobKind.DOWNLOAD || kind == JobKind.IMPORT) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
@@ -57,6 +77,10 @@ class WorkService : Service() {
         if (wake == null) wake = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vidzy:work").apply { acquire(6 * 60 * 60 * 1000L) }
         L.d("service", "foreground ${kind.name}")
+        synchronized(lock) {
+            instance = this
+            if (wanted == 0) { L.d("service", "job already ended, stopping"); stopSelf() }
+        }
         return START_NOT_STICKY
     }
 
@@ -68,7 +92,7 @@ class WorkService : Service() {
     }
 
     override fun onDestroy() {
-        instance = null
+        synchronized(lock) { if (instance === this) instance = null }
         runCatching { wake?.release() }
         wake = null
         super.onDestroy()

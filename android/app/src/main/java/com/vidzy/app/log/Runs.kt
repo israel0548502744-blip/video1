@@ -191,11 +191,20 @@ object Runs {
     }
 
     internal fun saveRunning(run: Run) {
-        runCatching { runningFile.writeText(run.record(Status.RUNNING, null).json()) }
+        // Written whole and then renamed: a kill in the middle of the write must not leave half a
+        // record (it is read at the next start to report the run that was cut off).
+        runCatching {
+            val tmp = File(runningFile.path + ".tmp")
+            tmp.writeText(run.record(Status.RUNNING, null).json())
+            if (!tmp.renameTo(runningFile)) { runningFile.delete(); tmp.renameTo(runningFile) }
+        }
     }
 
     private fun append(r: RunRec) {
-        synchronized(this) { store.appendText(r.json() + "\n") }
+        synchronized(this) {
+            store.appendText(r.json() + "\n")
+            if (store.length() > MAX_BYTES) compact()
+        }
         tick.intValue++
     }
 
@@ -203,6 +212,18 @@ object Runs {
         else synchronized(this) { store.readLines() }.mapNotNull { RunRec.parse(it) }
 
     fun clear() { synchronized(this) { store.delete() }; tick.intValue++ }
+
+    /** runs.jsonl is read whole by the reports and benchmark screens; past [MAX_BYTES], the oldest runs go. */
+    private const val MAX_BYTES = 8L shl 20
+    private const val KEEP_RUNS = 3000
+
+    private fun compact() {
+        val keep = store.useLines { Tail.last(it, KEEP_RUNS) }
+        val tmp = File(store.path + ".tmp")
+        tmp.writeText(keep.joinToString("\n", postfix = "\n"))
+        if (!tmp.renameTo(store)) { store.delete(); tmp.renameTo(store) }
+        L.i("run", "runs file compacted to the last ${keep.size} runs")
+    }
 
     fun file(): File = store
 }

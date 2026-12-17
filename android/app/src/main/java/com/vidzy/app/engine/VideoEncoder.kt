@@ -41,11 +41,16 @@ class VideoEncoder(private val out: File, private val w: Int, private val h: Int
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }
         codec = MediaCodec.createEncoderByType("video/avc")
-        codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        surface = codec.createInputSurface()
-        codec.start()
-        muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        // e.g. a size the hardware encoder refuses, or no room for the file: free what was made.
+        surface = try {
+            codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.createInputSurface().also { codec.start() }
+        } catch (e: Throwable) { runCatching { codec.release() }; throw e }
+        muxer = try { MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4) }
+            catch (e: Throwable) { runCatching { codec.stop() }; runCatching { codec.release() }; runCatching { surface.release() }; throw e }
     }
+
+    companion object { private const val END_TIMEOUT_MS = 10_000L }
 
     fun add(bmp: Bitmap) {
         val canvas = surface.lockCanvas(dst)
@@ -71,10 +76,16 @@ class VideoEncoder(private val out: File, private val w: Int, private val h: Int
     }
 
     private fun drain(end: Boolean) {
+        // At the end, wait for the encoder's last buffer, but not forever: some drivers never send
+        // it after an error, and the run would hang on "saving" with no way out.
+        var idleSince = System.currentTimeMillis()
         while (true) {
             val idx = codec.dequeueOutputBuffer(info, 10_000L)
+            if (idx != MediaCodec.INFO_TRY_AGAIN_LATER) idleSince = System.currentTimeMillis()
             when {
                 idx == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!end) return
+                    else if (System.currentTimeMillis() - idleSince > END_TIMEOUT_MS)
+                        throw IllegalStateException("מקודד הווידאו לא סיים לשמור את הסרטון")
                 idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                     track = muxer.addTrack(codec.outputFormat); muxer.start(); muxing = true
                 }
@@ -105,8 +116,13 @@ object Gallery {
             put(MediaStore.Video.Media.IS_PENDING, 1)
         }
         val r = ctx.contentResolver
-        val uri = r.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: error("MediaStore refused the entry")
-        r.openOutputStream(uri).use { os -> video.inputStream().use { it.copyTo(os!!) } }
+        val uri = r.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: error("הגלריה לא קיבלה את הסרטון")
+        try {
+            (r.openOutputStream(uri) ?: error("לא ניתן לכתוב לגלריה")).use { os -> video.inputStream().use { it.copyTo(os) } }
+        } catch (e: Throwable) {
+            runCatching { r.delete(uri, null, null) }  // no half-written, hidden entry left behind
+            throw e
+        }
         values.clear(); values.put(MediaStore.Video.Media.IS_PENDING, 0)
         r.update(uri, values, null, null)
         L.i("video", "saved ${video.name} to gallery (${video.length() shr 10} KB)")

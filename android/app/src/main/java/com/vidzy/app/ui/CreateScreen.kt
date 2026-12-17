@@ -66,8 +66,14 @@ fun CreateScreen() {
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) image = runCatching {
-            ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { d, _, _ ->
+            ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { d, info, _ ->
                 d.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
+                // A 200 MP photo decoded at full size takes about 800 MB: scale it down while decoding.
+                val big = maxOf(info.size.width, info.size.height)
+                if (big > MAX_IMAGE_SIDE) {
+                    val k = MAX_IMAGE_SIDE.toFloat() / big
+                    d.setTargetSize(maxOf(1, (info.size.width * k).toInt()), maxOf(1, (info.size.height * k).toInt()))
+                }
             }
         }.onFailure { L.e("ui", "could not read picked image", it) }.getOrNull()
     }
@@ -152,7 +158,7 @@ fun CreateScreen() {
 
         Jobs.lastVideo?.let { v ->
             Section(title = "הסרטון האחרון") {
-                VideoPlayer(v.video, Modifier.fillMaxWidth().aspectRatio(v.width.toFloat() / v.height)
+                VideoPlayer(v.video, Modifier.fillMaxWidth().aspectRatio(if (v.width > 0 && v.height > 0) v.width.toFloat() / v.height else 1f)
                     .clip(RoundedCornerShape(18.dp)).border(1.dp, C.Stroke, RoundedCornerShape(18.dp)))
                 Spacer(Modifier.height(8.dp))
                 Text("${v.frames} פריימים · ${v.width}×${v.height} · ${v.fps} fps", color = C.Sub, fontSize = 12.sp)
@@ -194,11 +200,18 @@ private fun GenerateProgress() {
     }
 }
 
+/** Longest side of a picked start image after decoding. */
+private const val MAX_IMAGE_SIDE = 1280
+
 /** Looping silent player. Released when it leaves the screen, so no player is kept alive in the background. */
 @Composable
 fun VideoPlayer(file: java.io.File, modifier: Modifier) {
     AndroidView({ c ->
-        VideoView(c).apply { setOnPreparedListener { it.isLooping = true; it.setVolume(0f, 0f); start() } }
+        VideoView(c).apply {
+            setOnPreparedListener { it.isLooping = true; it.setVolume(0f, 0f); start() }
+            // Without this Android shows its own "Can't play this video" dialog (e.g. the file was deleted).
+            setOnErrorListener { _, what, extra -> L.w("ui", "player error $what/$extra for $tag"); true }
+        }
     }, modifier, update = { v ->
         if (v.tag != file.path) { v.tag = file.path; v.setVideoPath(file.path) }
     }, onRelease = { v -> v.stopPlayback(); v.setOnPreparedListener(null); v.tag = null })

@@ -46,8 +46,7 @@ fun ReportsScreen() {
             CircleIcon(Icons.Rounded.ContentCopy, "העתקת כל הדוחות") { copyAll(ctx) }
             Spacer(Modifier.width(8.dp))
             CircleIcon(Icons.Rounded.IosShare, "ייצוא דוח") {
-                runCatching { Export.share(ctx, Export.reportZip(ctx), "application/zip") }
-                    .onFailure { L.e("ui", "report export failed", it); Jobs.message = "הייצוא נכשל: ${it.message}" }
+                Export.shareLater(ctx, "application/zip", { Jobs.message = it }) { Export.reportZip(it) }
             }
         }
         Box(Modifier.padding(horizontal = 16.dp)) {
@@ -269,8 +268,7 @@ private fun SettingsPane() {
             InfoRow("ריצות שמורות", Fmt.bytes(Runs.file().length()))
             Spacer(Modifier.height(10.dp))
             SoftButton("ייצוא דוח מלא (zip)", Modifier.fillMaxWidth(), icon = Icons.Rounded.IosShare) {
-                runCatching { Export.share(ctx, Export.reportZip(ctx), "application/zip") }
-                    .onFailure { L.e("ui", "report export failed", it); Jobs.message = "הייצוא נכשל: ${it.message}" }
+                Export.shareLater(ctx, "application/zip", { Jobs.message = it }) { Export.reportZip(it) }
             }
             Spacer(Modifier.height(8.dp))
             SoftButton("מחיקת כל הדוחות", Modifier.fillMaxWidth(), icon = Icons.Rounded.DeleteSweep) { confirm = true }

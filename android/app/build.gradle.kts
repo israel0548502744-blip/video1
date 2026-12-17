@@ -26,7 +26,24 @@ android {
     ndkVersion = "27.2.12479018"
     externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.31.6" } }
 
+    // One fixed key for every CI build, so each APK installs as an update over the last one (models
+    // stay). The key lives only in the repo's Actions secrets (VIDZY_KEYSTORE_B64, VIDZY_KEY_PASS),
+    // never in the repository; without them the build falls back to the runner's random debug key.
+    val fixedKey = System.getenv("VIDZY_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
+    signingConfigs {
+        if (fixedKey != null) create("fixed") {
+            storeFile = fixedKey
+            storePassword = System.getenv("VIDZY_KEY_PASS")
+            keyAlias = "vidzy"
+            keyPassword = System.getenv("VIDZY_KEY_PASS")
+            storeType = "PKCS12"
+        }
+    }
+
     buildTypes {
+        debug {
+            if (fixedKey != null) signingConfig = signingConfigs.getByName("fixed")
+        }
         release {
             isMinifyEnabled = false
             // A private test build: signed with the debug key so it installs over itself.

@@ -42,7 +42,23 @@ jobs:
             android/app/.cxx
           key: native-${{ hashFiles('native/fetch_sdcpp.sh', 'android/app/src/main/cpp/**/*.cpp', 'android/app/src/main/cpp/CMakeLists.txt') }}
 
+      # The signing key comes only from the repo's Actions secrets (never committed).
+      - name: Signing key
+        env:
+          KS: ${{ secrets.VIDZY_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KS" ]; then
+            printf %s "$KS" | base64 -d > "$RUNNER_TEMP/vidzy.jks"
+            echo "VIDZY_KEYSTORE=$RUNNER_TEMP/vidzy.jks" >> "$GITHUB_ENV"
+            echo "SIGNED=fixed" >> "$GITHUB_ENV"
+          else
+            echo "::warning::VIDZY_KEYSTORE_B64 is not set: this APK is signed with a random key and will not install as an update"
+            echo "SIGNED=random" >> "$GITHUB_ENV"
+          fi
+
       - name: Build APK and run tests
+        env:
+          VIDZY_KEY_PASS: ${{ secrets.VIDZY_KEY_PASS }}
         run: |
           cd android
           ./gradlew assembleDebug testDebugUnitTest --no-daemon
@@ -57,6 +73,8 @@ jobs:
           BRANCH: ${{ github.ref_name }}
         run: |
           printf 'מתקינים את Vidzy.apk בטלפון (לאשר התקנה ממקור לא ידוע).\nבדיקה: מסך מודלים, להוריד את Wan 2.1, ואז מדידה של Wan 2.1 בטיוטה, ריצה אחת.\nנבנה מהענף %s, גרסה %s.\n' "$BRANCH" "${GITHUB_SHA::7}" > notes.txt
+          if [ "$SIGNED" = fixed ]; then echo 'חתום במפתח הקבוע: מתקין כעדכון מעל הגרסה הקודמת, המודלים נשמרים.' >> notes.txt
+          else echo 'אזהרה: חתום במפתח אקראי (המפתח הקבוע לא הוגדר ב-GitHub). לא יותקן כעדכון.' >> notes.txt; fi
           gh release create "$TAG" Vidzy.apk --target "${{ github.sha }}" \
             --title "Vidzy בנייה ${{ env.BUILD_NUMBER }}" --notes-file notes.txt --latest
 

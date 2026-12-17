@@ -31,6 +31,17 @@ def stats(out, ref):
             "finite": bool(np.isfinite(out).all())}
 
 
+def by_shape(dev_out, ref):
+    """AI Hub renames outputs; the parts' outputs all have different shapes, so match on shape."""
+    arrs = [np.asarray(v[0]) for v in dev_out.values()]
+    out = []
+    for r in ref:
+        m = [x for x in arrs if tuple(x.shape) == tuple(r.shape)]
+        if len(m) != 1: raise RuntimeError(f"cannot match output {r.shape} among {[x.shape for x in arrs]} ({list(dev_out)})")
+        out.append(m[0])
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", required=True)
@@ -67,7 +78,7 @@ def main():
     feeds = {"latents": lat, "timestep": ts, "text": text}
     ref = cpu("pre.onnx", feeds)
     dv, jid = npu("pre", feeds)
-    dv = [dv[n][0] for n in ["tokens", "ctx", "tproj", "temb"]]
+    dv = by_shape(dv, ref)
     res["parts"]["pre"] = {"job": jid, **{n: stats(d, r) for n, d, r in zip(["tokens", "ctx", "tproj", "temb"], dv, ref)}}
     print("pre", res["parts"]["pre"], flush=True)
     c_tok, c_ctx, c_tp, c_temb = ref
@@ -78,7 +89,7 @@ def main():
         rf = {"rope_cos": rope["cos"], "rope_sin": rope["sin"]}
         c_next = cpu(n + ".onnx", {"tokens": c_tok, "ctx": c_ctx, "tproj": c_tp, **rf})[0]
         d_next, jid = npu(n, {"tokens": d_tok, "ctx": d_ctx, "tproj": d_tp, **rf})
-        d_next = d_next["tokens_out"][0]
+        d_next = by_shape(d_next, [c_next])[0]
         own = cpu(n + ".onnx", {"tokens": d_tok, "ctx": d_ctx, "tproj": d_tp, **rf})[0]
         res["parts"][n] = {"job": jid, "chain": stats(d_next, c_next), "own": stats(d_next, own)}
         print(n, res["parts"][n], flush=True)
@@ -87,7 +98,7 @@ def main():
     c_out = cpu("post.onnx", {"tokens": c_tok, "temb": c_temb})[0]
     d_out, jid = npu("post", {"tokens": d_tok, "temb": d_temb})
     grid, patch = parts["shape"]["grid"], parts["shape"]["patch"]
-    d_out = d_out["patches"][0]
+    d_out = by_shape(d_out, [c_out])[0]
     res["parts"]["post"] = {"job": jid, "chain": stats(d_out, c_out)}
     res["end_to_end"] = stats(unpatchify(d_out, grid, patch), unpatchify(c_out, grid, patch))
     res["minutes"] = round((time.time() - t0) / 60, 1)

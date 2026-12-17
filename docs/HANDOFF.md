@@ -7,7 +7,7 @@
 | apk-1 | app, Neodragon engine, benchmark, reports, NPU canary | CI build + 16 tests + screenshots; not on a phone |
 | apk-2 | heat guard (battery 42/40 °C, headroom 0.95, resume <39 °C/0.85), resume after kill, memory watcher (60 MB), OOM handling, NPU check in a separate process, stoppable benchmark, Hebrew release notes | CI build + 23 tests + screenshots; not on a phone |
 | (phone) | apk-2 on the S25: benchmark, NPU check, 3 runs | **on the phone**: 3/3 passed, cold 306 ms, warm 162-169 ms, load 112 ms, 20 runs 12 ms, peak 241 MB (user's screenshots, 2026-12-16) |
-| apk-3 (local, not pushed) | Wan 2.1 1.3B on the CPU via stable-diffusion.cpp; model cards for all four models; model picker in create/benchmark | NDK build + 26 tests + screenshots; JNI bridge run for real on x86 with the real model (see below); not on a phone |
+| apk-3 | Wan 2.1 1.3B and Wan 2.2 5B on the CPU via stable-diffusion.cpp; model cards for all four models; model picker in create/benchmark. First build in the public repo israel0548502744-blip/video1 (CI counts from 3 there) | CI build + 27 tests; JNI bridge run for real on x86 with the real model (see below); not on a phone |
 
 The NPU path (ORT 1.29 + QNN 2.51 + EPContext wrapper) is proven on the S25 by the canary.
 Neodragon itself has not run (no pack: waiting for access to the private binaries).
@@ -49,6 +49,18 @@ Not verified: anything Wan on the phone (speed, memory under Android's low-memor
 the progress stage names on the phone, cancel during sampling (sd_cancel_generation is called from
 the progress callback; tested only that progress arrives), the GitHub raw URL for taew2_1 from the
 phone (it is the same file as on the Hugging Face mirror ionden/taew2.1, same SHA-256).
+
+## Wan on the NPU (Qualcomm AI Hub, not in the app yet)
+
+`convert/wan_export.py` → `convert/aihub_compile.py` (precompiled_qnn_onnx, QAIRT 2.51) → profiled
+on real S25s at AI Hub. Wan 2.1 1.3B, 320×480, 17 frames (3000 tokens), 8 parts, all compile and run:
+pre 4.0 ms, 6 chunks of 5 blocks 401-410 ms each, post 4.6 ms: **2.43 s per transformer pass**
+(two passes per step with CFG). 2.7 GB of compiled parts, peak 157-171 MB per part, load ~0.8 s per
+chunk. ONNX vs diffusers fp32: SNR 117.5 dB. `convert/npu_check.py` compares the chain run on the S25
+(fp16) with the CPU (fp32). Lessons: QNN rejects rank-8 tensors (unpatchify runs on the CPU); Wan 2.2 5B
+at 480×832 (token grid 26×15) compiles but fails at run time (QNN error 1003), at 512×832 it runs
+(one block 155.6 ms; 2-block chunks ~300 ms). Missing for the app: umT5 + VAE on the phone, a runner
+for the parts, public hosting for the parts.
 
 ## The other two models
 

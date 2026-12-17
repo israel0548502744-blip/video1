@@ -24,13 +24,51 @@ class WorkService : Service() {
         private var instance: WorkService? = null
         private var kind: JobKind = JobKind.GENERATE
 
+        private var startedAt = 0L
+
         fun start(ctx: Context, k: JobKind) {
             kind = k
+            startedAt = System.currentTimeMillis()
             runCatching { ctx.startForegroundService(Intent(ctx, WorkService::class.java)) }
                 .onFailure { L.w("service", "could not start foreground service: ${it.message}") }
         }
 
-        fun stop(ctx: Context) { runCatching { ctx.stopService(Intent(ctx, WorkService::class.java)) } }
+        fun stop(ctx: Context) {
+            runCatching { notifyDone(ctx) }.onFailure { L.w("service", "done notification failed: ${it.message}") }
+            runCatching { ctx.stopService(Intent(ctx, WorkService::class.java)) }
+        }
+
+        /** Set by MainActivity: while the app is on screen the banner says it, so no notification. */
+        @Volatile var appVisible = false
+        private const val DONE_CHANNEL = "done"
+        private const val DONE_ID = 2
+
+        /**
+         * A generation or a download can take many minutes, and people put the phone down meanwhile.
+         * When it ends while the app is in the background, say so with a notification that opens the app.
+         */
+        private fun notifyDone(ctx: Context) {
+            if (appVisible || kind == JobKind.BENCHMARK) return
+            val ok = if (kind == JobKind.GENERATE) Jobs.lastRun?.let { it.status == com.vidzy.app.log.Status.OK && it.start >= startedAt } == true
+                else Jobs.message?.startsWith("המודל הותקן") == true
+            val title = when (kind) {
+                JobKind.GENERATE -> if (ok) "הסרטון מוכן" else "היצירה לא הסתיימה"
+                else -> if (ok) "המודל מוכן" else "ההורדה לא הסתיימה"
+            }
+            val text = if (ok && kind == JobKind.GENERATE) "נגיעה פותחת את האפליקציה, והסרטון מחכה שם."
+                else Jobs.message ?: "הפרטים במסך דוחות."
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel(DONE_CHANNEL, "סיום משימה", NotificationManager.IMPORTANCE_DEFAULT))
+            val open = PendingIntent.getActivity(ctx, 1, Intent(ctx, MainActivity::class.java),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            nm.notify(DONE_ID, Notification.Builder(ctx, DONE_CHANNEL)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle(title).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
+                .setAutoCancel(true).setContentIntent(open).build())
+        }
+
+        /** The app is open again: the "done" notification has nothing more to say. */
+        fun clearDone(ctx: Context) { runCatching { ctx.getSystemService(NotificationManager::class.java).cancel(DONE_ID) } }
 
         fun progress(s: JobState) {
             val svc = instance ?: return

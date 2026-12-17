@@ -47,7 +47,7 @@ fun ReportsScreen() {
             Spacer(Modifier.width(8.dp))
             CircleIcon(Icons.Rounded.IosShare, "ייצוא דוח") {
                 runCatching { Export.share(ctx, Export.reportZip(ctx), "application/zip") }
-                    .onFailure { L.e("ui", "report export failed", it); Jobs.message = "הייצוא נכשל: ${it.message}" }
+                    .onFailure { L.e("ui", "report export failed", it); Jobs.message = "הייצוא נכשל. " + Txt.whyFailed(it) }
             }
         }
         Box(Modifier.padding(horizontal = 16.dp)) {
@@ -85,6 +85,9 @@ private fun RunsPane(runs: List<RunRec>) {
             Spacer(Modifier.height(10.dp))
             SoftButton("העתקת כל הדוחות כטקסט אחד", Modifier.fillMaxWidth(), icon = Icons.Rounded.ContentCopy) { copyAll(ctx) }
         }
+        if (list.isEmpty()) Section {
+            Text("עוד אין ריצות. אחרי יצירה או מדידה הן יופיעו כאן.", color = C.Sub, fontSize = 13.sp)
+        }
         if (list.isNotEmpty()) Section {
             list.take(200).forEachIndexed { i, r ->
                 if (i > 0) RowDivider()
@@ -109,13 +112,13 @@ private fun RunDetail(r: RunRec, onBack: () -> Unit) {
     Screen("ריצה ${r.id}", onBack = onBack) {
         Section {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Chip(r.status.he, strong = r.status != Status.OK); Chip(r.model); Chip(Fmt.ms(r.totalMs))
+                Chip(r.status.he, strong = r.status != Status.OK); Chip(modelName(r.model)); Chip(Fmt.ms(r.totalMs))
             }
             Spacer(Modifier.height(8.dp))
             InfoRow("התחלה", Fmt.date(r.start))
             InfoRow("שיא זיכרון של האפליקציה", Fmt.mb(r.peakRss))
             InfoRow("חום בהתחלה / בסוף", Sensors.thermalName(r.thermalStart) + " / " + Sensors.thermalName(r.thermalEnd))
-            InfoRow("סוללה בהתחלה / בסוף", "${r.batteryStart}% / ${r.batteryEnd}%" + if (r.charging) " (בטעינה)" else "")
+            InfoRow("סוללה בהתחלה / בסוף", Fmt.ltr("${r.batteryStart}% / ${r.batteryEnd}%") + if (r.charging) " (בטעינה)" else "")
             r.failedStage?.let { InfoRow("נכשל בשלב", it) }
             r.error?.let { Spacer(Modifier.height(6.dp)); MonoBlock(it) }
             Spacer(Modifier.height(10.dp))
@@ -221,7 +224,7 @@ private fun copied(cut: Boolean) {
 private fun copyLater(ctx: android.content.Context, label: String, build: () -> String) {
     kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
         runCatching { copied(ReportText.copy(ctx, label, withContext(Dispatchers.IO) { build() })) }
-            .onFailure { L.e("ui", "copy failed", it); Jobs.message = "ההעתקה נכשלה: ${it.message}" }
+            .onFailure { L.e("ui", "copy failed", it); Jobs.message = "ההעתקה נכשלה. " + Txt.whyFailed(it) }
     }
 }
 
@@ -270,7 +273,7 @@ private fun SettingsPane() {
             Spacer(Modifier.height(10.dp))
             SoftButton("ייצוא דוח מלא (zip)", Modifier.fillMaxWidth(), icon = Icons.Rounded.IosShare) {
                 runCatching { Export.share(ctx, Export.reportZip(ctx), "application/zip") }
-                    .onFailure { L.e("ui", "report export failed", it); Jobs.message = "הייצוא נכשל: ${it.message}" }
+                    .onFailure { L.e("ui", "report export failed", it); Jobs.message = "הייצוא נכשל. " + Txt.whyFailed(it) }
             }
             Spacer(Modifier.height(8.dp))
             SoftButton("מחיקת כל הדוחות", Modifier.fillMaxWidth(), icon = Icons.Rounded.DeleteSweep) { confirm = true }

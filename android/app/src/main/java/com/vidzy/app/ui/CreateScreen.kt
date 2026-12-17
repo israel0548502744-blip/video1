@@ -15,12 +15,14 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -32,7 +34,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -40,13 +44,11 @@ import com.vidzy.app.JobKind
 import com.vidzy.app.Jobs
 import com.vidzy.app.Nav
 import com.vidzy.app.Tab
-import com.vidzy.app.engine.Gallery
 import com.vidzy.app.engine.Neodragon
 import com.vidzy.app.engine.Packs
 import com.vidzy.app.engine.Quality
 import com.vidzy.app.engine.Models
 import com.vidzy.app.engine.WanEngine
-import com.vidzy.app.log.Export
 import com.vidzy.app.log.L
 
 @Composable
@@ -104,21 +106,25 @@ fun CreateScreen() {
             GenerateProgress()
         } else {
             Section(Modifier.enter(2), title = "מה יקרה בסרטון") {
+                // English is typed here, so the field reads left to right while the screen stays RTL.
                 OutlinedTextField(prompt, { prompt = it }, Modifier.fillMaxWidth().heightIn(min = 110.dp),
-                    placeholder = { Text("למשל: a red fox running through fresh snow", color = C.Faint) },
+                    placeholder = { Text("למשל: " + Fmt.ltr("a red fox running through fresh snow"), color = C.Faint) },
+                    textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.ContentOrLtr),
                     colors = fieldColors(), shape = RoundedCornerShape(16.dp))
                 Spacer(Modifier.height(4.dp))
-                Text("המודל מבין אנגלית בלבד.", color = C.Faint, fontSize = 12.sp)
+                if (Txt.hasHebrew(prompt)) Text("יש בטקסט עברית, והמודל מבין רק אנגלית. כדאי לכתוב את התיאור באנגלית.",
+                    color = C.Text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                else Text("המודל מבין אנגלית בלבד. תיאור קצר וברור עובד הכי טוב: מי, מה עושה, איפה.", color = C.Faint, fontSize = 12.sp)
             }
             Section(Modifier.enter(3), title = "איכות") {
                 if (isWan && preset != null) {
                     Segmented(spec.presets, preset, { it.he }) { presetId = it.id }
                     Spacer(Modifier.height(6.dp))
-                    Text(preset.detail, color = C.Sub, fontSize = 12.sp)
+                    Text(Txt.bidi(preset.detail), color = C.Sub, fontSize = 12.sp)
                 } else {
                     Segmented(Quality.entries, quality, { it.he }) { quality = it }
                     Spacer(Modifier.height(6.dp))
-                    Text(quality.detail, color = C.Sub, fontSize = 12.sp)
+                    Text(Txt.bidi(quality.detail), color = C.Sub, fontSize = 12.sp)
                 }
             }
             if (!isWan) Section(Modifier.enter(4), title = "תמונת פתיחה (לא חובה)") {
@@ -132,14 +138,16 @@ fun CreateScreen() {
                     CircleIcon(Icons.Rounded.Close, "הסרה") { image = null }
                 }
             }
-            Section(Modifier.enter(5), title = "Seed") {
+            Section(Modifier.enter(5), title = "Seed (מספר התחלה)") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     OutlinedTextField(seedText, { s -> seedText = s.filter { it.isDigit() }.take(10) }, Modifier.weight(1f),
                         singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
                         colors = fieldColors(), shape = RoundedCornerShape(16.dp))
                     Spacer(Modifier.width(10.dp))
-                    CircleIcon(Icons.Rounded.Casino, "seed אקראי") { seedText = (0..999_999).random().toString() }
+                    CircleIcon(Icons.Rounded.Casino, "מספר התחלה אקראי") { seedText = (0..999_999).random().toString() }
                 }
+                Text("אותו תיאור ואותו מספר נותנים אותו סרטון. מספר אחר נותן גרסה אחרת.", color = C.Faint, fontSize = 11.sp)
             }
             PrimaryButton("יצירה", Modifier.fillMaxWidth(), icon = Icons.Rounded.AutoAwesome,
                 enabled = ready && prompt.isNotBlank() && running == null) {
@@ -147,26 +155,34 @@ fun CreateScreen() {
                 if (isWan && preset != null) Jobs.generateWan(ctx, spec, prompt.trim(), seed, preset)
                 else Jobs.generate(ctx, prompt.trim(), seed, quality, image)
             }
-            if (running != null) Text("רצה עכשיו משימה אחרת: ${running.kind.he}", color = C.Sub, fontSize = 12.sp)
+            // Say why the button is grey, instead of leaving it silently disabled.
+            when {
+                running != null -> Text("רצה עכשיו משימה אחרת: ${running.kind.he}. אפשר ליצור כשהיא תסתיים.", color = C.Sub, fontSize = 12.sp)
+                !ready -> Text("קודם צריך להוריד את המודל, במסך המודלים.", color = C.Sub, fontSize = 12.sp)
+                prompt.isBlank() -> Text("צריך קודם לכתוב מה יקרה בסרטון.", color = C.Sub, fontSize = 12.sp)
+            }
         }
 
         Jobs.lastVideo?.let { v ->
             Section(title = "הסרטון האחרון") {
                 VideoPlayer(v.video, Modifier.fillMaxWidth().aspectRatio(v.width.toFloat() / v.height)
-                    .clip(RoundedCornerShape(18.dp)).border(1.dp, C.Stroke, RoundedCornerShape(18.dp)))
+                    .clip(RoundedCornerShape(18.dp)).border(1.dp, C.Stroke, RoundedCornerShape(18.dp))) { openVideo(ctx, v.video) }
                 Spacer(Modifier.height(8.dp))
-                Text("${v.frames} פריימים · ${v.width}×${v.height} · ${v.fps} fps", color = C.Sub, fontSize = 12.sp)
+                Text("${v.frames} פריימים · ${Fmt.ltr("${v.width}×${v.height}")} · ${Fmt.ltr("${v.fps} fps")} · נגיעה בסרטון פותחת אותו בנגן",
+                    color = C.Sub, fontSize = 12.sp)
                 Jobs.lastRun?.let { r -> Text("זמן כולל: ${Fmt.ms(r.totalMs)} · שיא זיכרון ${Fmt.mb(r.peakRss)}", color = C.Sub, fontSize = 12.sp) }
                 Spacer(Modifier.height(10.dp))
+                var saved by remember(v.video.path) { mutableStateOf(false) }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SoftButton("שמירה בגלריה", Modifier.weight(1f), icon = Icons.Rounded.Download) {
-                        Jobs.message = runCatching { Gallery.save(ctx, v.video); "נשמר בגלריה (Movies/Vidzy)" }
-                            .getOrElse { L.e("ui", "gallery save failed", it); "השמירה נכשלה: ${it.message}" }
+                    SoftButton(if (saved) "נשמר בגלריה" else "שמירה בגלריה", Modifier.weight(1f),
+                        icon = if (saved) Icons.Rounded.CheckCircle else Icons.Rounded.Download, enabled = !saved) {
+                        saved = saveToGallery(ctx, v.video)
                     }
-                    SoftButton("שיתוף", Modifier.weight(1f), icon = Icons.Rounded.Share) { Export.share(ctx, v.video, "video/mp4") }
+                    SoftButton("שיתוף", Modifier.weight(1f), icon = Icons.Rounded.Share) { shareVideo(ctx, v.video) }
                 }
             }
         }
+        if (running?.kind != JobKind.GENERATE) VideoShelf(skip = Jobs.lastVideo?.video)
     }
 }
 
@@ -194,11 +210,19 @@ private fun GenerateProgress() {
     }
 }
 
-/** Looping silent player. Released when it leaves the screen, so no player is kept alive in the background. */
+/**
+ * Looping silent player. Released when it leaves the screen, so no player is kept alive in the background.
+ * [onClick]: a tap (the full-screen player, from the create screen).
+ */
 @Composable
-fun VideoPlayer(file: java.io.File, modifier: Modifier) {
+fun VideoPlayer(file: java.io.File, modifier: Modifier, onClick: (() -> Unit)? = null) {
+    val click = rememberUpdatedState(onClick)
     AndroidView({ c ->
-        VideoView(c).apply { setOnPreparedListener { it.isLooping = true; it.setVolume(0f, 0f); start() } }
+        VideoView(c).apply {
+            setOnPreparedListener { it.isLooping = true; it.setVolume(0f, 0f); start() }
+            contentDescription = "הסרטון שנוצר. נגיעה פותחת אותו בנגן"
+            setOnClickListener { click.value?.invoke() }
+        }
     }, modifier, update = { v ->
         if (v.tag != file.path) { v.tag = file.path; v.setVideoPath(file.path) }
     }, onRelease = { v -> v.stopPlayback(); v.setOnPreparedListener(null); v.tag = null })
@@ -210,7 +234,7 @@ fun ChargingWarning() {
     rememberNow(5000)
     val b = com.vidzy.app.log.Sensors.battery()
     if (com.vidzy.app.engine.ThermalGuard.chargingWarning(b.tempC, b.charging)) Section {
-        Text("הטלפון בטעינה והסוללה ב-%.0f מעלות. טעינה בזמן יצירה מחממת עוד יותר; כדאי לנתק את המטען.".format(b.tempC),
+        Text("הטלפון בטעינה והסוללה ב-${Math.round(b.tempC)} מעלות. טעינה בזמן יצירה מחממת עוד יותר, אז כדאי לנתק את המטען.",
             color = C.Text, fontSize = 13.sp)
     }
 }

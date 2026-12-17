@@ -53,8 +53,8 @@ fun ModelsScreen() {
             InfoRow("בשימוש על ידי המודלים", Fmt.bytes(disk))
             InfoRow("פנוי בטלפון", Fmt.bytes(ctx.filesDir.usableSpace))
             InfoRow("זיכרון פנוי עכשיו", Fmt.mb(Mem.availMb()) + " מתוך " + Fmt.mb(Mem.totalMb()))
-            InfoRow("שבב", android.os.Build.SOC_MODEL + if (Device.chip() == null) " (לא נתמך)" else "")
-            InfoRow("ONNX Runtime / QNN", Device.ortVersion() + " / " + BuildConfig.QNN_VERSION)
+            InfoRow("שבב", Fmt.ltr(android.os.Build.SOC_MODEL) + if (Device.chip() == null) " (לא נתמך)" else "")
+            InfoRow("ONNX Runtime / QNN", Fmt.ltr(Device.ortVersion() + " / " + BuildConfig.QNN_VERSION))
             InfoRow("stable-diffusion.cpp", BuildConfig.SDCPP_COMMIT)
         }
     }
@@ -87,7 +87,7 @@ private fun ModelCard(spec: ModelSpec, modifier: Modifier, tick: Int, idle: Bool
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(spec.title, color = C.Text, fontSize = 18.sp)
-                Text(spec.subtitle, color = C.Sub, fontSize = 12.sp)
+                Text(Txt.bidi(spec.subtitle), color = C.Sub, fontSize = 12.sp)
             }
         }
         Spacer(Modifier.height(10.dp))
@@ -100,7 +100,7 @@ private fun ModelCard(spec: ModelSpec, modifier: Modifier, tick: Int, idle: Bool
             }
         }
         Spacer(Modifier.height(8.dp))
-        Text(spec.status, color = C.Sub, fontSize = 12.sp)
+        Text(Txt.bidi(spec.status), color = C.Sub, fontSize = 12.sp)
         Text("רישיון: ${spec.license}", color = C.Faint, fontSize = 11.sp)
 
         if (state is Packs.State.Partial) {
@@ -120,12 +120,16 @@ private fun ModelCard(spec: ModelSpec, modifier: Modifier, tick: Int, idle: Bool
             PrimaryButton(if (state is Packs.State.Partial || disk > 0) "המשך הורדה" else "הורדה (${Fmt.bytes(spec.totalBytes)})",
                 Modifier.fillMaxWidth(), icon = Icons.Rounded.CloudDownload, enabled = idle) { Jobs.downloadModel(ctx, spec) }
             Spacer(Modifier.height(4.dp))
-            Text("כדאי Wi-Fi. הורדה שנקטעה ממשיכה מאותה נקודה, וכל קובץ נבדק מול SHA-256.", color = C.Faint, fontSize = 11.sp)
+            Text("כדאי Wi-Fi. הורדה שנקטעה ממשיכה מאותה נקודה, וכל קובץ נבדק אחרי ההורדה. אפשר לצאת מהאפליקציה בזמן ההורדה.",
+                color = C.Faint, fontSize = 11.sp)
+            DownloadHints((spec.totalBytes - disk).coerceAtLeast(0))
         }
         // Neodragon: a pack address (once access is granted) or a folder on the phone.
         if (spec.id == Packs.NEODRAGON && state !is Packs.State.Ready) {
             Spacer(Modifier.height(10.dp))
             OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), singleLine = true,
+                textStyle = androidx.compose.material3.LocalTextStyle.current.copy(
+                    textDirection = androidx.compose.ui.text.style.TextDirection.Ltr),
                 label = { Text("כתובת התיקייה של החבילה", color = C.Faint) },
                 placeholder = { Text("https://…/neodragon-sm8750/", color = C.Faint) },
                 colors = fieldColors(), shape = RoundedCornerShape(16.dp))

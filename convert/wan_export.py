@@ -9,9 +9,10 @@ compiling to the S25 NPU (Qualcomm AI Hub, precompiled_qnn_onnx):
     blocksK  K transformer blocks
              in:  tokens, ctx, tproj, rope_cos [1,N,1,hd], rope_sin [1,N,1,hd]
              out: tokens
-    post     norm_out + proj_out + unpatchify
+    post     norm_out + proj_out
              in:  tokens, temb
-             out: noise prediction [1,C,F,H,W]
+             out: patches [1,N,pt*ph*pw*C]; unpatchify (a pure reorder, rank 8, which QNN rejects)
+                  runs on the CPU and gives the noise prediction [1,C,F,H,W]
 
 rope_cos/rope_sin are constants for the fixed shape; they are saved next to the parts (rope.npz).
 
@@ -22,7 +23,7 @@ Rewrites for export (numerically the same as diffusers):
 
 Usage:
   python wan_export.py --model <dir with transformer/> --out <dir> --frames 17 --height 320 --width 480 --chunk 5 --check
-  Wan 2.2 TI2V 5B (15 GB RAM, little disk): --vae-stride 16 --chunk 2 --dtype bf16 --stream \
+  Wan 2.2 TI2V 5B (15 GB RAM, little disk): --height 832 --width 512 --vae-stride 16 --chunk 2 --dtype bf16 --stream \
       --after-part "python aihub_compile.py --dir <out> --only {name} --submit-only && rm {file}"
   (text-to-video only: the TI2V image mode needs a per-token timestep, which this export does not cover)
 """
@@ -95,11 +96,17 @@ class Post(torch.nn.Module):
         m = self.m
         shift, scale = (m.scale_shift_table + temb.unsqueeze(1)).chunk(2, dim=1)
         h = (m.norm_out(tokens.float()) * (1 + scale) + shift).type_as(tokens)
-        h = m.proj_out(h)
-        f, hh, ww = self.grid
-        pt, ph, pw = m.config.patch_size
-        h = h.reshape(1, f, hh, ww, pt, ph, pw, -1).permute(0, 7, 1, 4, 2, 5, 3, 6)
-        return h.flatten(6, 7).flatten(4, 5).flatten(2, 3)
+        # Unpatchify is a rank-8 permute, which QNN rejects ("Invalid tensor rank(8)"); it is a pure
+        # reorder, so the app does it on the CPU (see unpatchify below).
+        return m.proj_out(h)
+
+
+def unpatchify(h, grid, patch):
+    """[1,N,pt*ph*pw*C] patches (order f,h,w then pt,ph,pw,C) -> [1,C,F,H,W], as diffusers does."""
+    f, hh, ww = grid
+    pt, ph, pw = patch
+    h = h.reshape(1, f, hh, ww, pt, ph, pw, -1).transpose(0, 7, 1, 4, 2, 5, 3, 6)
+    return h.reshape(1, h.shape[1], f * pt, hh * ph, ww * pw)
 
 
 def export(mod, args, names_in, names_out, path):
@@ -124,6 +131,7 @@ def main():
     ap.add_argument("--stream", action="store_true",
                     help="low RAM/disk: reference computed first (blocks cast to fp32 one at a time), each part is "
                          "checked through onnxruntime right after export, then --after-part runs (e.g. upload + delete)")
+    ap.add_argument("--allow-odd-grid", action="store_true")
     ap.add_argument("--after-part", default="", help="shell command run after each part; {file} and {name} are replaced")
     a = ap.parse_args()
 
@@ -138,6 +146,11 @@ def main():
     pt, ph, pw = cfg.patch_size
     grid = (lf // pt, lh // ph, lw // pw)
     N = grid[0] * grid[1] * grid[2]
+    if (grid[1] % 2 or grid[2] % 2) and not a.allow_odd_grid:
+        # Seen on the S25 (QAIRT 2.51): Wan 2.2 5B at 480x832 (token grid 26x15) compiles but every part
+        # fails at run time with QNN_COMMON_ERROR_SYSTEM 1003; 512x832 (26x16) and 960x640 (20x30) run.
+        sys.exit(f"token grid {grid[1]}x{grid[2]} has an odd side, which fails on the S25 NPU; "
+                 f"pick a size where height/{a.vae_stride * ph} and width/{a.vae_stride * pw} are even (--allow-odd-grid to force)")
     D = cfg.num_attention_heads * cfg.attention_head_dim
     print(f"latent [1,{C},{lf},{lh},{lw}] -> {N} tokens, D={D}, {len(m.blocks)} blocks", flush=True)
 
@@ -154,7 +167,8 @@ def main():
     only = set(x for x in a.only.split(",") if x)
     want = lambda n: not only or n in only
     chunks = [list(range(i, min(i + a.chunk, len(m.blocks)))) for i in range(0, len(m.blocks), a.chunk)]
-    parts = {"shape": {"latents": [1, C, lf, lh, lw], "tokens": [1, N, D], "text": [1, 512, cfg.text_dim]},
+    parts = {"shape": {"latents": [1, C, lf, lh, lw], "tokens": [1, N, D], "text": [1, 512, cfg.text_dim],
+                       "patches": [1, N, pt * ph * pw * C], "grid": list(grid), "patch": [pt, ph, pw]},
              "chunks": chunks, "files": []}
 
     for n in ["pre"] + [f"blocks{i}" for i in range(len(chunks))] + ["post"]: parts["files"].append(n + ".onnx")
@@ -175,6 +189,23 @@ def main():
             ref = m(lat, ts, text, return_dict=False)[0].float().numpy()
         for h in hooks: h.remove()
         print(f"  reference in {time.time()-t0:.0f}s", flush=True)
+        # Free every block; each chunk is loaded back from the safetensors only while it is exported.
+        for blk in m.blocks: blk.to("meta")
+        import gc; gc.collect()
+        from safetensors import safe_open
+        tdir = os.path.join(a.model, "transformer")
+        wmap = json.load(open(os.path.join(tdir, "diffusion_pytorch_model.safetensors.index.json")))["weight_map"]
+
+        def load_block(i):
+            pre_ = f"blocks.{i}."
+            sd = {}
+            for shard in sorted({v for k, v in wmap.items() if k.startswith(pre_)}):
+                with safe_open(os.path.join(tdir, shard), "pt") as fh:
+                    for k in fh.keys():
+                        if k.startswith(pre_): sd[k[len(pre_):]] = fh.get_tensor(k).float()
+            m.blocks[i].to_empty(device="cpu")
+            m.blocks[i].load_state_dict(sd, strict=True)
+            m.blocks[i].float()
         import onnxruntime as ort
         so = ort.SessionOptions(); so.intra_op_num_threads = os.cpu_count()
         run = lambda f, feeds: ort.InferenceSession(os.path.join(a.out, f), so, providers=["CPUExecutionProvider"]).run(None, feeds)
@@ -187,7 +218,7 @@ def main():
             if name == "pre":
                 state["tok"], state["ctx"], state["tp"], state["temb"] = run(f, {"latents": lat.numpy(), "timestep": ts.numpy(), "text": text.numpy()})
             elif name == "post":
-                state["out"] = run(f, {"tokens": state["tok"], "temb": state["temb"]})[0]
+                state["out"] = unpatchify(run(f, {"tokens": state["tok"], "temb": state["temb"]})[0], grid, (pt, ph, pw))
             else:
                 state["tok"] = run(f, {"tokens": state["tok"], "ctx": state["ctx"], "tproj": state["tp"],
                                        "rope_cos": rc.numpy(), "rope_sin": rs.numpy()})[0]
@@ -210,19 +241,23 @@ def main():
         for ci, ids in enumerate(chunks):
             name = f"blocks{ci}"
             if not want(name): continue
+            if a.stream:
+                for i in ids: load_block(i)
             bl = Blocks([m.blocks[i] for i in ids]).float()
             tok = torch.randn(1, N, D, generator=g)
             ctx = torch.randn(1, 512, D, generator=g)
             tp = torch.randn(1, 6, D, generator=g) * 0.1
             export(bl, (tok, ctx, tp, rc, rs), ["tokens", "ctx", "tproj", "rope_cos", "rope_sin"], ["tokens_out"],
                    os.path.join(a.out, name + ".onnx"))
-            if load != torch.float32: bl.to(load)
+            if a.stream:
+                for i in ids: m.blocks[i].to("meta")
+            elif load != torch.float32: bl.to(load)
             after(name)
         if want("post"):
             for mod in (m.norm_out, m.proj_out): mod.float()
             m.scale_shift_table.data = m.scale_shift_table.data.float()
             export(Post(m, grid), (torch.randn(1, N, D, generator=g), torch.randn(1, D, generator=g)),
-                   ["tokens", "temb"], ["noise_pred"], os.path.join(a.out, "post.onnx"))
+                   ["tokens", "temb"], ["patches"], os.path.join(a.out, "post.onnx"))
             after("post")
 
     if a.stream and "out" in state:
@@ -250,7 +285,7 @@ def main():
         tok, ctx, tp, temb = run("pre.onnx", {"latents": lat.numpy(), "timestep": ts.numpy(), "text": text.numpy()})
         for ci in range(len(chunks)):
             tok = run(f"blocks{ci}.onnx", {"tokens": tok, "ctx": ctx, "tproj": tp, "rope_cos": rc.numpy(), "rope_sin": rs.numpy()})[0]
-        out = run("post.onnx", {"tokens": tok, "temb": temb})[0]
+        out = unpatchify(run("post.onnx", {"tokens": tok, "temb": temb})[0], grid, (pt, ph, pw))
         err = np.abs(out - ref)
         snr = 10 * np.log10((ref ** 2).mean() / max(((out - ref) ** 2).mean(), 1e-30))
         cos = float((out * ref).sum() / np.sqrt((out ** 2).sum() * (ref ** 2).sum()))

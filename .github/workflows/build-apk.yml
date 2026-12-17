@@ -16,10 +16,13 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 60
-    env:
-      BUILD_NUMBER: ${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
+
+      # The project moved to the public video1 repo after apk-2 (built in the old repo), so builds
+      # here count on from 3: the version number must keep rising for the phone to accept updates.
+      - name: Build number
+        run: echo "BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 2))" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v4
         with:
@@ -50,12 +53,12 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: apk-${{ github.run_number }}
+          TAG: apk-${{ env.BUILD_NUMBER }}
           BRANCH: ${{ github.ref_name }}
         run: |
           printf 'מתקינים את Vidzy.apk בטלפון (לאשר התקנה ממקור לא ידוע).\nבדיקה: מסך מודלים, להוריד את Wan 2.1, ואז מדידה של Wan 2.1 בטיוטה, ריצה אחת.\nנבנה מהענף %s, גרסה %s.\n' "$BRANCH" "${GITHUB_SHA::7}" > notes.txt
           gh release create "$TAG" Vidzy.apk --target "${{ github.sha }}" \
-            --title "Vidzy בנייה ${{ github.run_number }}" --notes-file notes.txt --latest
+            --title "Vidzy בנייה ${{ env.BUILD_NUMBER }}" --notes-file notes.txt --latest
 
       - name: Keep the screenshots
         if: always()

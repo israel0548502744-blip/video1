@@ -37,6 +37,8 @@ def main():
     res = json.load(open(res_path)) if os.path.exists(res_path) else {}
     only = set(x for x in a.only.split(",") if x)
 
+    os.makedirs(os.path.join(a.dir, "npu"), exist_ok=True)
+
     def save(): json.dump(res, open(res_path, "w"), indent=1)
 
     for f in parts["files"]:

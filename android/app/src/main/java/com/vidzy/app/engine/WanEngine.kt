@@ -2,6 +2,7 @@ package com.vidzy.app.engine
 
 import android.graphics.Bitmap
 import com.vidzy.app.log.L
+import com.vidzy.app.ui.Fmt
 import com.vidzy.app.log.Run
 import java.io.File
 
@@ -64,21 +65,35 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
             run.addStage(heOf(step), System.currentTimeMillis() - stepStart, ok, note)
 
         onProgress(Neodragon.Progress("load", 0f, ""))
+        // The step shown on screen. When a step reaches 100% the engine is silent while it loads the
+        // next part (the video model after the text encoder can take a while), so the screen moves on
+        // to the next step as "starting" instead of sitting on 100% of the finished one.
+        var shown = 0
         val listener = SdProgress { stage, detail, done, total, stepSec ->
             if (stopError != null) return@SdProgress
             try {
                 val s = stepOf(stage)
                 // The engine reports "preparing" again between parts; steps only move forward.
                 if (s != null && STEPS.indexOfFirst { it.first == s } > STEPS.indexOfFirst { it.first == step }) {
-                    closeStep(true); step = s; stepStart = System.currentTimeMillis()
+                    val took = System.currentTimeMillis() - stepStart
+                    closeStep(true)
+                    L.i("wan", "stage ${heOf(step)} done in $took ms, now ${heOf(s)}", run.id)
+                    step = s; stepStart = System.currentTimeMillis()
                 }
+                val idx = STEPS.indexOfFirst { it.first == step }
+                if (idx > shown) shown = idx
                 val frac = if (total > 0) done.toFloat() / total else 0f
                 val text = when {
                     stage == "sampling" && total > 0 -> "צעד $done מתוך $total" + if (stepSec > 0) " · %.0f שניות לצעד".format(stepSec) else ""
-                    total > 0 -> "$done / $total"
+                    total > 0 -> Fmt.ltr("$done / $total")
                     else -> detail
                 }
-                onProgress(Neodragon.Progress(step, frac, text))
+                if (frac >= 1f && idx == shown && idx < STEPS.size - 1) {
+                    shown = idx + 1
+                    L.i("wan", "${heOf(step)} at 100%, waiting for ${heOf(STEPS[shown].first)} to start", run.id)
+                }
+                if (shown > idx) onProgress(Neodragon.Progress(STEPS[shown].first, 0f, "מתחיל… (טוען את החלק הבא של המודל)"))
+                else onProgress(Neodragon.Progress(step, frac, text))
                 checkCancel()
                 if (stage == "sampling" && done > 0)
                     HeatGate.check(run, checkCancel, MAX_COOL_MS, resumable = false) { msg -> onProgress(Neodragon.Progress(step, frac, msg)) }

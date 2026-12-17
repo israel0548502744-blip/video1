@@ -123,7 +123,12 @@ object Jobs {
         job?.cancel()
     }
 
-    private fun update(s: JobState) { active = s; WorkService.progress(s) }
+    /** Keeps the job's start time: every progress update builds a new JobState. */
+    private fun update(s: JobState) {
+        val keep = active?.takeIf { it.kind == s.kind }?.startedAt ?: s.startedAt
+        val next = s.copy(startedAt = keep)
+        active = next; WorkService.progress(next)
+    }
 
     private fun cancelCheck(): () -> Unit = { if (cancelFlag) throw kotlinx.coroutines.CancellationException("בוטל") }
 
@@ -287,7 +292,7 @@ object Jobs {
         closeAll()
         withContext(Dispatchers.IO) {
             Packs.downloadManifest(ctx, spec.id, spec.manifestJson(), null, { cancelFlag }) { p ->
-                update(JobState(JobKind.DOWNLOAD, p.file, p.done.toFloat() / p.total, "${p.done shr 20} / ${p.total shr 20} MB",
+                update(JobState(JobKind.DOWNLOAD, p.file, p.done.toFloat() / p.total, com.vidzy.app.ui.Fmt.ltr("${p.done shr 20} / ${p.total shr 20} MB"),
                     p.fileIndex, p.files))
             }
         }
@@ -304,7 +309,7 @@ object Jobs {
         closeAll()
         withContext(Dispatchers.IO) {
             Packs.download(ctx, Packs.NEODRAGON, url, { cancelFlag }) { p ->
-                update(JobState(JobKind.DOWNLOAD, p.file, p.done.toFloat() / p.total, "${p.done shr 20} / ${p.total shr 20} MB",
+                update(JobState(JobKind.DOWNLOAD, p.file, p.done.toFloat() / p.total, com.vidzy.app.ui.Fmt.ltr("${p.done shr 20} / ${p.total shr 20} MB"),
                     p.fileIndex, p.files))
             }
         }
@@ -315,7 +320,7 @@ object Jobs {
         engine?.close(); engine = null; enginePack = null
         withContext(Dispatchers.IO) {
             Packs.importFolder(ctx, Packs.NEODRAGON, tree) { p ->
-                update(JobState(JobKind.IMPORT, p.file, p.done.toFloat() / p.total, "${p.done shr 20} / ${p.total shr 20} MB",
+                update(JobState(JobKind.IMPORT, p.file, p.done.toFloat() / p.total, com.vidzy.app.ui.Fmt.ltr("${p.done shr 20} / ${p.total shr 20} MB"),
                     p.fileIndex, p.files))
             }
         }

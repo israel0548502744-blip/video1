@@ -115,7 +115,7 @@ private fun RunDetail(r: RunRec, onBack: () -> Unit) {
             InfoRow("התחלה", Fmt.date(r.start))
             InfoRow("שיא זיכרון של האפליקציה", Fmt.mb(r.peakRss))
             InfoRow("חום בהתחלה / בסוף", Sensors.thermalName(r.thermalStart) + " / " + Sensors.thermalName(r.thermalEnd))
-            InfoRow("סוללה בהתחלה / בסוף", "${r.batteryStart}% / ${r.batteryEnd}%" + if (r.charging) " (בטעינה)" else "")
+            InfoRow("סוללה בהתחלה / בסוף", Fmt.ltr("${r.batteryStart}% / ${r.batteryEnd}%") + if (r.charging) " (בטעינה)" else "")
             r.failedStage?.let { InfoRow("נכשל בשלב", it) }
             r.error?.let { Spacer(Modifier.height(6.dp)); MonoBlock(it) }
             Spacer(Modifier.height(10.dp))

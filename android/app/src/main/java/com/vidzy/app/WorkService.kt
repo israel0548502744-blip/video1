@@ -63,7 +63,7 @@ class WorkService : Service() {
     /** Called by Android after 6 hours of media processing in a day: stop the job cleanly. */
     override fun onTimeout(startId: Int, fgsType: Int) {
         L.w("service", "foreground time limit reached, stopping the job")
-        Jobs.cancel()
+        Jobs.cancel("אנדרואיד הגביל את זמן העבודה ברקע (עד 6 שעות ביום)")
         stopSelf()
     }
 

@@ -34,3 +34,10 @@ class ReportTextTest {
         org.junit.Assert.assertTrue(t.length < com.vidzy.app.log.ReportText.MAX_CHARS + 100 && t.contains("נחתך"))
     }
 }
+
+class StopMessageTest {
+    @Test fun downloadStopIsHebrewAndSaysItResumes() {
+        val m = com.vidzy.app.Jobs.stoppedMessage(com.vidzy.app.JobKind.DOWNLOAD, "בוטל בלחיצה על ביטול")
+        org.junit.Assert.assertTrue(m.contains("המשך הורדה") && !m.contains("Coroutine"))
+    }
+}

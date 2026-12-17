@@ -94,14 +94,31 @@ object Jobs {
         WorkService.start(ctx, kind)
         job = scope.launch {
             try { body() }
-            catch (e: Throwable) { L.e("job", "${kind.name} failed: ${e.message}", e); message = e.message ?: e.toString() }
-            finally { active = null; WorkService.stop(ctx) }
+            catch (e: kotlinx.coroutines.CancellationException) {
+                val why = cancelReason ?: "העבודה נעצרה"
+                L.w("job", "${kind.name} stopped: $why")
+                message = stoppedMessage(kind, why)
+            }
+            catch (e: Throwable) {
+                L.e("job", "${kind.name} failed: ${e.message}", e)
+                message = "${kind.he} נכשל: ${e.message ?: e.javaClass.simpleName}" +
+                    if (kind == JobKind.DOWNLOAD) ". אפשר להמשיך מאותה נקודה עם \"המשך הורדה\" במסך המודלים." else ""
+            }
+            finally { active = null; cancelReason = null; WorkService.stop(ctx) }
         }
     }
 
-    fun cancel() {
+    /** Why the running job was stopped, shown to the user instead of the coroutine's own message. */
+    @Volatile private var cancelReason: String? = null
+
+    internal fun stoppedMessage(kind: JobKind, why: String) =
+        "${kind.he} נעצר: $why." + if (kind == JobKind.DOWNLOAD)
+            " מה שכבר ירד נשמר; \"המשך הורדה\" במסך המודלים ממשיך מאותה נקודה." else ""
+
+    fun cancel(reason: String = "בוטל בלחיצה על ביטול") {
         if (!busy) return
-        L.i("job", "cancel requested by user")
+        L.i("job", "cancel: $reason")
+        cancelReason = reason
         cancelFlag = true
         job?.cancel()
     }

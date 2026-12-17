@@ -31,7 +31,7 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         super.onStop()
         if (Jobs.active?.kind == JobKind.BENCHMARK && !isChangingConfigurations) {
-            L.i("bench", "app left: stopping the benchmark"); Jobs.cancel()
+            L.i("bench", "app left: stopping the benchmark"); Jobs.cancel("יצאת מהאפליקציה באמצע מדידה")
         }
     }
 

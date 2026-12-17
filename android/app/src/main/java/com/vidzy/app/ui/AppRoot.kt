@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -41,6 +42,8 @@ fun AppRoot() {
     Box(Modifier.fillMaxSize().background(C.Bg)) {
         SpaceBackground(Modifier.fillMaxSize())
         Column(Modifier.fillMaxSize().systemBarsPadding()) {
+            // In its own row above the screen (not drawn over it), so it never covers a title.
+            Jobs.message?.let { MessageBanner(it, Modifier) }
             Box(Modifier.weight(1f)) {
                 AnimatedContent(Nav.tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab") { t ->
                     when (t) {
@@ -50,7 +53,6 @@ fun AppRoot() {
                         Tab.REPORTS -> ReportsScreen()
                     }
                 }
-                Jobs.message?.let { MessageBanner(it, Modifier.align(Alignment.TopCenter)) }
             }
             BottomBar()
         }
@@ -65,8 +67,8 @@ fun AppRoot() {
 @Composable
 private fun BenchStopOverlay() {
     val s = Jobs.active ?: return
-    androidx.activity.compose.BackHandler { Jobs.cancel() }
-    Box(Modifier.fillMaxSize().background(C.veil(0)).pressable { Jobs.cancel() }, contentAlignment = Alignment.BottomCenter) {
+    androidx.activity.compose.BackHandler { Jobs.cancel("עצרת את המדידה (חזרה)") }
+    Box(Modifier.fillMaxSize().background(C.veil(0)).pressable { Jobs.cancel("עצרת את המדידה בנגיעה במסך") }, contentAlignment = Alignment.BottomCenter) {
         Row(Modifier.padding(16.dp).padding(bottom = 80.dp).fillMaxWidth().clip(CircleShape).background(C.Text)
             .padding(horizontal = 18.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("מדידה רצה (${s.index + 1}/${s.count}) · נגיעה בכל מקום עוצרת", color = C.OnPrimary, fontSize = 14.sp,
@@ -78,9 +80,9 @@ private fun BenchStopOverlay() {
 
 @Composable
 private fun MessageBanner(text: String, modifier: Modifier) {
-    Row(modifier.padding(12.dp).fillMaxWidth().glass(RoundedCornerShape(18.dp), strong = true).padding(14.dp),
+    Row(modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth().glass(RoundedCornerShape(18.dp), strong = true).padding(14.dp),
         verticalAlignment = Alignment.CenterVertically) {
-        Text(text, color = C.Text, fontSize = 14.sp, modifier = Modifier.weight(1f))
+        Text(text, color = C.Text, fontSize = 14.sp, modifier = Modifier.weight(1f).heightIn(max = 160.dp).verticalScroll(rememberScrollState()))
         Icon(Icons.Rounded.Close, "סגירה", tint = C.Sub, modifier = Modifier.size(22.dp).pressable { Jobs.message = null })
     }
 }

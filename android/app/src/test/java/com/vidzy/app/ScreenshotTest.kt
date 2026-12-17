@@ -107,6 +107,9 @@ class ScreenshotTest {
         shot("02-generating")
     }
     @Test fun models() { Nav.tab = Tab.MODELS; shot("03-models") }
+    @Test fun modelsMessage() {
+        Nav.tab = Tab.MODELS; Jobs.message = Jobs.stoppedMessage(JobKind.DOWNLOAD, "בוטל בלחיצה על ביטול"); shot("03c-models-message")
+    }
     @Test fun downloading() {
         Nav.tab = Tab.MODELS
         Jobs.active = JobState(JobKind.DOWNLOAD, "mmdit_s1fs.bin", 0.37f, "1712 / 4630 MB", 6, 31)

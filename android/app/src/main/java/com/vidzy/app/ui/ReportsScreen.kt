@@ -5,6 +5,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.IosShare
 import androidx.compose.material3.AlertDialog
@@ -26,6 +27,7 @@ import com.vidzy.app.Prefs
 import com.vidzy.app.log.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private enum class Pane(val he: String) { RUNS("ריצות"), CRASHES("קריסות"), LOG("לוג"), SETTINGS("הגדרות") }
@@ -41,6 +43,8 @@ fun ReportsScreen() {
 
     Column(Modifier.fillMaxSize()) {
         TopBar("דוחות ותקלות") {
+            CircleIcon(Icons.Rounded.ContentCopy, "העתקת כל הדוחות") { copyAll(ctx) }
+            Spacer(Modifier.width(8.dp))
             CircleIcon(Icons.Rounded.IosShare, "ייצוא דוח") {
                 runCatching { Export.share(ctx, Export.reportZip(ctx), "application/zip") }
                     .onFailure { L.e("ui", "report export failed", it); Jobs.message = "הייצוא נכשל: ${it.message}" }
@@ -67,6 +71,7 @@ fun ReportsScreen() {
 
 @Composable
 private fun RunsPane(runs: List<RunRec>) {
+    val ctx = LocalContext.current
     val list = runs.sortedByDescending { it.start }
     Column(Modifier.fillMaxSize().verticalScrollable().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         val failed = list.count { it.status != Status.OK && it.status != Status.RUNNING }
@@ -77,11 +82,17 @@ private fun RunsPane(runs: List<RunRec>) {
             }
             Spacer(Modifier.height(6.dp))
             Text("כל יצירה ומדידה נשמרת כאן עם הזמן והזיכרון של כל שלב. נגיעה בריצה פותחת אותה.", color = C.Sub, fontSize = 12.sp)
+            Spacer(Modifier.height(10.dp))
+            SoftButton("העתקת כל הדוחות כטקסט אחד", Modifier.fillMaxWidth(), icon = Icons.Rounded.ContentCopy) { copyAll(ctx) }
         }
         if (list.isNotEmpty()) Section {
             list.take(200).forEachIndexed { i, r ->
                 if (i > 0) RowDivider()
-                RunLine(r) { Nav.openRun = r.id }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { RunLine(r) { Nav.openRun = r.id } }
+                    Spacer(Modifier.width(8.dp))
+                    CircleIcon(Icons.Rounded.ContentCopy, "העתקת הדוח", size = 36.dp) { copyRun(ctx, r) }
+                }
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -91,6 +102,7 @@ private fun RunsPane(runs: List<RunRec>) {
 /** One run: parameters, every stage with its time and memory, and the run's own log lines. */
 @Composable
 private fun RunDetail(r: RunRec, onBack: () -> Unit) {
+    val ctx = LocalContext.current
     val lines by produceState(emptyList<Event>(), r.id) {
         value = withContext(Dispatchers.IO) { L.readAll().filter { it.run == r.id } }
     }
@@ -106,6 +118,10 @@ private fun RunDetail(r: RunRec, onBack: () -> Unit) {
             InfoRow("סוללה בהתחלה / בסוף", "${r.batteryStart}% / ${r.batteryEnd}%" + if (r.charging) " (בטעינה)" else "")
             r.failedStage?.let { InfoRow("נכשל בשלב", it) }
             r.error?.let { Spacer(Modifier.height(6.dp)); MonoBlock(it) }
+            Spacer(Modifier.height(10.dp))
+            SoftButton("העתקת הדוח", Modifier.fillMaxWidth(), icon = Icons.Rounded.ContentCopy) {
+                copied(ReportText.copy(ctx, "ריצה ${r.id}", ReportText.run(r, lines)))
+            }
         }
         Section(title = "פרמטרים") {
             r.params.forEach { (k, v) -> InfoRow(k, v?.toString() ?: "—") }
@@ -129,13 +145,14 @@ private fun RunDetail(r: RunRec, onBack: () -> Unit) {
         }
         Section(title = "שורות לוג של הריצה (${lines.size})") {
             if (lines.isEmpty()) Text("אין.", color = C.Sub, fontSize = 12.sp)
-            else MonoBlock(lines.takeLast(400).joinToString("\n") { lineText(it) })
+            else MonoBlock(lines.takeLast(400).joinToString("\n") { ReportText.line(it) })
         }
     }
 }
 
 @Composable
 private fun CrashesPane(crashes: List<CrashRec>) {
+    val ctx = LocalContext.current
     val list = crashes.sortedByDescending { it.time }
     Column(Modifier.fillMaxSize().verticalScrollable().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Section {
@@ -145,7 +162,10 @@ private fun CrashesPane(crashes: List<CrashRec>) {
         for (c in list.take(50)) Section {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Chip(c.reason, strong = true)
-                Text(Fmt.date(c.time), color = C.Sub, fontSize = 12.sp)
+                Text(Fmt.date(c.time), color = C.Sub, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                CircleIcon(Icons.Rounded.ContentCopy, "העתקת הקריסה", size = 36.dp) {
+                    copied(ReportText.copy(ctx, "קריסה", ReportText.crash(c)))
+                }
             }
             if (c.rssMb > 0 || c.pssMb > 0) Text("זיכרון בזמן היציאה: RSS ${c.rssMb} MB · PSS ${c.pssMb} MB", color = C.Faint, fontSize = 11.sp)
             if (c.detail.isNotBlank()) { Spacer(Modifier.height(6.dp)); MonoBlock(c.detail.take(6000)) }
@@ -191,13 +211,26 @@ private fun LogPane() {
     }
 }
 
-private fun lineText(ev: Event) = buildString {
-    append(Fmt.time(ev.time)).append(' ').append(ev.level.code).append(' ').append(ev.area)
-    ev.stage?.let { append(" [").append(it).append(']') }
-    ev.ms?.let { append(" ").append(it).append("ms") }
-    append("  ").append(ev.msg)
-    if (ev.extra.isNotEmpty()) append("  ").append(ev.extra.entries.joinToString(" ") { "${it.key}=${it.value}" })
+private fun lineText(ev: Event) = ReportText.line(ev)
+
+private fun copied(cut: Boolean) {
+    Jobs.message = if (cut) "הועתק, אבל הדוח ארוך מדי והסוף נחתך. לדוח המלא: ייצוא zip." else "הדוח הועתק. אפשר להדביק אותו בצ'אט."
 }
+
+/** Reads the log files off the main thread, then copies on it. */
+private fun copyLater(ctx: android.content.Context, label: String, build: () -> String) {
+    kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
+        runCatching { copied(ReportText.copy(ctx, label, withContext(Dispatchers.IO) { build() })) }
+            .onFailure { L.e("ui", "copy failed", it); Jobs.message = "ההעתקה נכשלה: ${it.message}" }
+    }
+}
+
+private fun copyRun(ctx: android.content.Context, r: RunRec) =
+    copyLater(ctx, "ריצה ${r.id}") { ReportText.run(r, L.readAll().filter { it.run == r.id }) }
+
+/** All runs, crashes and device info as one text block. */
+private fun copyAll(ctx: android.content.Context) =
+    copyLater(ctx, "דוח Vidzy מלא") { ReportText.all(Device.text(ctx), Runs.all(), Crashes.all(), L.readAll()) }
 
 @Composable
 private fun LogLine(ev: Event) {

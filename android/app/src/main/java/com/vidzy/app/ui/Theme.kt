@@ -380,10 +380,13 @@ fun StepRow(label: String, state: StepState, extra: String? = null) {
             StepState.PENDING -> Icon(Icons.Rounded.RadioButtonUnchecked, null, tint = C.Faint, modifier = Modifier.size(20.dp))
         }
         Spacer(Modifier.width(12.dp))
-        Text(label, color = when (state) { StepState.DONE -> C.Sub; StepState.ACTIVE -> C.Text; else -> C.Faint },
-            fontSize = 14.sp, fontWeight = if (state == StepState.ACTIVE) FontWeight.SemiBold else FontWeight.Normal,
-            modifier = Modifier.weight(1f))
-        if (extra != null) Text(extra, color = C.Sub, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        // The detail (step counter, a heat pause message) goes on its own line under the name, so a
+        // long message never squeezes the step name into a narrow wrapped column.
+        Column(Modifier.weight(1f)) {
+            Text(label, color = when (state) { StepState.DONE -> C.Sub; StepState.ACTIVE -> C.Text; else -> C.Faint },
+                fontSize = 14.sp, fontWeight = if (state == StepState.ACTIVE) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1)
+            if (extra != null) Text(extra, color = C.Sub, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 

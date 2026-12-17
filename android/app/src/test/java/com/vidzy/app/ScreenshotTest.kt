@@ -106,6 +106,15 @@ class ScreenshotTest {
         Jobs.active = JobState(JobKind.GENERATE, "mmdit", 0.56f, "יחידה 3 מתוך 6", startedAt = System.currentTimeMillis() - 14_000)
         shot("02-generating")
     }
+    @Test fun heatPauseSteps() {
+        shot("02b-heat-pause") {
+            com.vidzy.app.ui.Section(title = "יוצר סרטון") {
+                com.vidzy.app.ui.StepRow("קידוד הטקסט", com.vidzy.app.ui.StepState.DONE)
+                com.vidzy.app.ui.StepRow("יצירת התנועה", com.vidzy.app.ui.StepState.ACTIVE, "עוצר לקירור: מתקרר. כדאי לנתק את המטען")
+                com.vidzy.app.ui.StepRow("פענוח", com.vidzy.app.ui.StepState.PENDING)
+            }
+        }
+    }
     @Test fun models() { Nav.tab = Tab.MODELS; shot("03-models") }
     @Test fun modelsMessage() {
         Nav.tab = Tab.MODELS; Jobs.message = Jobs.stoppedMessage(JobKind.DOWNLOAD, "בוטל בלחיצה על ביטול"); shot("03c-models-message")

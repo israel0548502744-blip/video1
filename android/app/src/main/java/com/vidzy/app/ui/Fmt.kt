@@ -15,6 +15,9 @@ object Fmt {
     /** Keeps a Latin/number run (units, arrows, ranges) in its own order inside a Hebrew line. */
     fun ltr(s: String) = "\u2066$s\u2069"
     fun range(a: Any, b: Any, unit: String = "") = ltr("$a$unit→$b$unit")
+    /** Battery chip text. Built without String.format: a literal '%' after the percent crashed it (apk-3). */
+    fun battery(percent: Int, tempC: Float, charging: Boolean): String =
+        "סוללה $percent% · ${Math.round(tempC)}°" + if (charging) " · בטעינה" else ""
     fun bytes(b: Long): String = mb(b shr 20)
     private val dt = ThreadLocal.withInitial { SimpleDateFormat("dd.MM HH:mm:ss", Locale.US) }
     private val tm = ThreadLocal.withInitial { SimpleDateFormat("HH:mm:ss.SSS", Locale.US) }

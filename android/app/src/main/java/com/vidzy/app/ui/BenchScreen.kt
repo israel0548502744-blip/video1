@@ -117,7 +117,7 @@ fun LiveStatus(modifier: Modifier = Modifier) {
     Section(modifier) {
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
             Chip("חום: " + Sensors.thermalName(th), strong = th >= 3)
-            if (b.percent >= 0) Chip("סוללה ${b.percent}% · %.0f°".format(b.tempC) + if (b.charging) " · בטעינה" else "",
+            if (b.percent >= 0) Chip(Fmt.battery(b.percent, b.tempC, b.charging),
                 strong = b.tempC >= com.vidzy.app.engine.ThermalGuard.PAUSE_BATTERY_CHARGING_C)
             Chip("פנוי ${Fmt.mb(Mem.availMb())}")
         }

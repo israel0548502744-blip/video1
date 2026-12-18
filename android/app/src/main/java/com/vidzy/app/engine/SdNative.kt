@@ -18,14 +18,19 @@ object SdNative {
             .getOrDefault(false)
     }
 
-    @JvmStatic external fun create(diffusion: String, t5: String, vae: String?, tae: String?, threads: Int, runOnce: Boolean, mmap: Boolean): Long
+    /**
+     * [extras]: more engine options as "key=t:value;..." (t = b bool, i int, f float, s string),
+     * passed to stable-diffusion.cpp as they are, e.g. "conditioning_cache_size=i:4".
+     */
+    @JvmStatic external fun create(diffusion: String, t5: String, vae: String?, tae: String?, threads: Int, runOnce: Boolean,
+                                   mmap: Boolean, extras: String): Long
     @JvmStatic external fun free(handle: Long)
     @JvmStatic external fun cancel(handle: Long)
     @JvmStatic external fun lastError(): String
     /** One RGB array (width·height·3) per frame, or null (see [lastError]). */
     @JvmStatic external fun generate(handle: Long, prompt: String, negative: String, width: Int, height: Int, frames: Int,
                                      steps: Int, cfg: Float, flowShift: Float, seed: Long, method: String,
-                                     listener: SdProgress?): Array<ByteArray>?
+                                     extras: String, listener: SdProgress?): Array<ByteArray>?
 
     /** Called from native code for every engine log line at info level and above. */
     @JvmStatic fun onNativeLog(level: Int, text: String) {

@@ -15,6 +15,12 @@ data class WanRequest(val prompt: String, val seed: Long, val preset: WanPreset)
 class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoCloseable {
     companion object {
         const val MAX_COOL_MS = 5 * 60_000L
+        /**
+         * Extra context options for stable-diffusion.cpp. Empty on purpose: its defaults already turn
+         * flash attention on for the CPU ("auto") and keep the last 4 prompt encodings. Kept as one
+         * place to try options on the phone (e.g. "vae_conv_direct=b:1").
+         */
+        const val CONTEXT_EXTRAS = ""
         /** Wan's usual negative prompt, in short English form. */
         const val NEGATIVE = "static, still image, blurry, low quality, worst quality, jpeg artifacts, deformed, ugly, extra fingers, watermark, subtitles"
 
@@ -26,6 +32,14 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
             "loading" -> "load"; "preparing" -> "text"; "sampling" -> "sample"; "vae_decode" -> "decode"; else -> null
         }
         private fun heOf(step: String) = STEPS.firstOrNull { it.first == step }?.second ?: step
+
+        /**
+         * Worker threads for the CPU engine. Using every core keeps all of them busy (and spinning
+         * between operations), which heats the phone fast and leaves nothing for the UI. Leaving
+         * two cores free costs little speed on 8-core phones (S25: 2 prime + 6 performance cores).
+         */
+        fun threadsFor(cores: Int, preset: Int = 0): Int =
+            if (preset > 0) preset.coerceIn(1, cores) else (cores - 2).coerceIn(2, 6).coerceAtMost(cores)
     }
 
     private var handle = 0L
@@ -44,7 +58,7 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
         // run_once: each part (text encoder, model, decoder) is freed right after its last use,
         // so the 3.6 GB text encoder is not held while the video model runs.
         val h = SdNative.create(file(diff), file(Models.UMT5.name), if (fullVae) vae?.let(::file) else null,
-            if (fullVae) null else tae?.let(::file), threads, true, true)
+            if (fullVae) null else tae?.let(::file), threads, true, true, CONTEXT_EXTRAS)
         if (h == 0L) throw IllegalStateException("טעינת Wan נכשלה: ${SdNative.lastError()}")
         L.i("wan", "context ready: $diff, ${if (fullVae) "full VAE" else "tiny decoder"}, $threads threads")
         handle = h; handleVae = fullVae
@@ -53,9 +67,10 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
 
     fun generate(req: WanRequest, run: Run, out: File, checkCancel: () -> Unit, onProgress: (Neodragon.Progress) -> Unit): GenResult {
         val p = req.preset
-        val threads = Runtime.getRuntime().availableProcessors()
+        val threads = threadsFor(Runtime.getRuntime().availableProcessors(), p.threads)
         val h = run.stage("הכנת המנוע") { context(p.fullVae, threads) }
-        L.i("wan", "generate ${p.width}x${p.height}, ${p.frames} frames, ${p.steps} steps, cfg ${p.cfg}, seed ${req.seed}", run.id)
+        L.i("wan", "generate ${p.width}x${p.height}, ${p.frames} frames, ${p.steps} steps, cfg ${p.cfg}, seed ${req.seed}, " +
+            "$threads threads, extras '${p.extras}'", run.id)
 
         var step = "load"
         var stepStart = System.currentTimeMillis()
@@ -73,8 +88,9 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
                     closeStep(true); step = s; stepStart = System.currentTimeMillis()
                 }
                 val frac = if (total > 0) done.toFloat() / total else 0f
+                // A step the step cache skips takes ~0 s; show seconds only for steps the model ran.
                 val text = when {
-                    stage == "sampling" && total > 0 -> "צעד $done מתוך $total" + if (stepSec > 0) " · %.0f שניות לצעד".format(stepSec) else ""
+                    stage == "sampling" && total > 0 -> "צעד $done מתוך $total" + if (stepSec >= 0.5f) " · %.0f שניות לצעד".format(stepSec) else ""
                     total > 0 -> "$done / $total"
                     else -> detail
                 }
@@ -89,7 +105,7 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
         }
         val t0 = System.currentTimeMillis()
         val frames = SdNative.generate(h, req.prompt, NEGATIVE, p.width, p.height, p.frames, p.steps, p.cfg, p.flowShift,
-            req.seed, "euler", listener)
+            req.seed, "euler", p.extras, listener)
         if (frames == null) {
             val err = SdNative.lastError()
             closeStep(false, err)

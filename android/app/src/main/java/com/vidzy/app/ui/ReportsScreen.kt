@@ -1,5 +1,6 @@
 package com.vidzy.app.ui
 
+import com.vidzy.app.engine.Gpu
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -262,6 +263,15 @@ private fun SettingsPane() {
                 Prefs.debugMode) { Prefs.saveDebug(it) }
             RowDivider()
             ToggleRow("לכלול פרומפטים בדוחות", "כבוי: נשמרים רק האורך וטביעת אצבע קצרה.", Prefs.includePrompts) { Prefs.saveIncludePrompts(it) }
+        }
+        Section(title = "מנוע") {
+            ToggleRow("GPU (ניסיוני)",
+                "מריץ את מודל הווידאו של Wan על שבב הגרפיקה (OpenCL). עוד לא נבדק בטלפון. אם משהו נכשל, הריצה עוברת לבד ל-CPU. נכנס לתוקף אחרי סגירה ופתיחה של האפליקציה.",
+                Prefs.gpuExperimental) { Prefs.saveGpuExperimental(it) }
+            if (Gpu.lastNote.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(Gpu.lastNote, color = C.Sub, fontSize = 12.sp)
+            }
         }
         Section(title = "מראה") {
             ToggleRow("לבן על שחור", "כבוי: שחור על לבן", Prefs.dark) { Prefs.saveDark(it) }

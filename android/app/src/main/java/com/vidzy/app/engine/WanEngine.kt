@@ -9,7 +9,8 @@ import java.io.File
 data class WanRequest(val prompt: String, val seed: Long, val preset: WanPreset)
 
 /**
- * Wan text-to-video on the CPU through stable-diffusion.cpp (see [SdNative]). One native call
+ * Wan text-to-video on the CPU through stable-diffusion.cpp (see [SdNative]), or with the video model
+ * on the GPU when the experimental option is on (see [Gpu]; any failure there falls back to the CPU). One native call
  * does the whole generation; its progress events are turned into report stages, and the heat
  * guard runs between sampling steps (the native thread waits while the phone cools).
  */
@@ -45,33 +46,61 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
 
     private var handle = 0L
     private var handleVae: Boolean? = null
+    /** The GPU device the open context uses, or null for the CPU. */
+    private var handleGpu: String? = null
 
     private fun file(name: String) = File(dir, name).absolutePath
 
-    private fun context(fullVae: Boolean, threads: Int): Long {
-        if (handle != 0L && handleVae == fullVae) return handle
+    private fun context(fullVae: Boolean, threads: Int, gpu: String?): Long {
+        if (handle != 0L && handleVae == fullVae && handleGpu == gpu) return handle
         close()
         if (!SdNative.loaded) throw IllegalStateException("רכיב ה-CPU של Wan לא נטען בטלפון הזה. הפרטים במסך דוחות")
         val names = spec.files.map { it.name }
         val diff = names.first { it.startsWith("Wan") }
         val vae = names.firstOrNull { it.endsWith("_vae.safetensors") }
         val tae = names.firstOrNull { it.startsWith("taew") }
+        // With the GPU option on, the engine would pick a GPU by itself, so the CPU is named; with it
+        // off the engine sees no GPU and the options stay as they always were.
+        val backend = when {
+            gpu != null -> Gpu.backendExtra(gpu)
+            SdNative.gpuAllowedAtLoad -> Gpu.backendExtra(null)
+            else -> ""
+        }
         // run_once: each part (text encoder, model, decoder) is freed right after its last use,
         // so the 3.6 GB text encoder is not held while the video model runs.
-        val h = SdNative.create(file(diff), file(Models.UMT5.name), if (fullVae) vae?.let(::file) else null,
-            if (fullVae) null else tae?.let(::file), threads, true, true, CONTEXT_EXTRAS)
+        fun create() = SdNative.create(file(diff), file(Models.UMT5.name), if (fullVae) vae?.let(::file) else null,
+            if (fullVae) null else tae?.let(::file), threads, true, true, Gpu.withExtra(CONTEXT_EXTRAS, backend))
+        val h = if (gpu != null) Gpu.guarded("create $diff") { create() } else create()
         if (h == 0L) throw IllegalStateException("טעינת Wan נכשלה: ${SdNative.lastError()}")
-        L.i("wan", "context ready: $diff, ${if (fullVae) "full VAE" else "tiny decoder"}, $threads threads")
-        handle = h; handleVae = fullVae
+        L.i("wan", "context ready: $diff, ${if (fullVae) "full VAE" else "tiny decoder"}, $threads threads, " +
+            (gpu?.let { "video model on $it" } ?: "CPU"))
+        handle = h; handleVae = fullVae; handleGpu = gpu
         return h
+    }
+
+    /** The context for this run: on the GPU when the option is on and it works, else on the CPU. */
+    private fun contextFor(fullVae: Boolean, threads: Int, run: Run): Pair<Long, String?> {
+        val gpu = Gpu.pick()
+        if (gpu != null) {
+            try {
+                val h = context(fullVae, threads, gpu)
+                Gpu.note("הריצה האחרונה התחילה על ה-GPU ($gpu).")
+                return h to gpu
+            } catch (e: Throwable) {
+                L.w("gpu", "engine did not start on the GPU, using the CPU: ${e.message}", run.id)
+                Gpu.markFailed(e.message ?: e.javaClass.simpleName)
+                close()
+            }
+        }
+        return context(fullVae, threads, null) to null
     }
 
     fun generate(req: WanRequest, run: Run, out: File, checkCancel: () -> Unit, onProgress: (Neodragon.Progress) -> Unit): GenResult {
         val p = req.preset
         val threads = threadsFor(Runtime.getRuntime().availableProcessors(), p.threads)
-        val h = run.stage("הכנת המנוע") { context(p.fullVae, threads) }
+        var (h, gpu) = run.stage("הכנת המנוע") { contextFor(p.fullVae, threads, run) }
         L.i("wan", "generate ${p.width}x${p.height}, ${p.frames} frames, ${p.steps} steps, cfg ${p.cfg}, seed ${req.seed}, " +
-            "$threads threads, extras '${p.extras}'", run.id)
+            "$threads threads, extras '${p.extras}', ${gpu?.let { "GPU $it" } ?: "CPU"}", run.id)
 
         var step = "load"
         var stepStart = System.currentTimeMillis()
@@ -119,14 +148,29 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
             }
         }
         val t0 = System.currentTimeMillis()
-        val frames = SdNative.generate(h, req.prompt, NEGATIVE, p.width, p.height, p.frames, p.steps, p.cfg, p.flowShift,
+        fun native() = SdNative.generate(h, req.prompt, NEGATIVE, p.width, p.height, p.frames, p.steps, p.cfg, p.flowShift,
             req.seed, "euler", p.extras, listener)
-        if (frames == null) {
+        var result = if (gpu != null) Gpu.guarded("generate on $gpu") { native() } else native()
+        if (result == null && gpu != null && stopError == null) {
+            // The GPU failed (not a cancel or the heat guard): the same run goes on on the CPU.
+            val err = SdNative.lastError()
+            closeStep(false, "GPU: $err")
+            L.w("gpu", "generation failed on the GPU, retrying on the CPU: $err", run.id)
+            Gpu.markFailed(err)
+            close()
+            onProgress(Neodragon.Progress("load", 0f, "ה-GPU נכשל, ממשיך על ה-CPU"))
+            h = run.stage("הכנת המנוע", "מעבר ל-CPU אחרי כשל ב-GPU") { context(p.fullVae, threads, null) }
+            gpu = null
+            step = "load"; stepStart = System.currentTimeMillis(); shown = 0
+            result = native()
+        }
+        if (result == null) {
             val err = SdNative.lastError()
             closeStep(false, err)
             stopError?.let { throw it }
             throw IllegalStateException("Wan נכשל: $err")
         }
+        val frames = result
         closeStep(true)
         L.i("wan", "native generation ${System.currentTimeMillis() - t0} ms, ${frames.size} frames", run.id)
         // The encoder reads width·height·3 bytes per frame; a short frame would crash the app.
@@ -160,6 +204,6 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
     }
 
     override fun close() {
-        if (handle != 0L) { SdNative.free(handle); handle = 0L; handleVae = null; L.i("wan", "context freed") }
+        if (handle != 0L) { SdNative.free(handle); handle = 0L; handleVae = null; handleGpu = null; L.i("wan", "context freed") }
     }
 }

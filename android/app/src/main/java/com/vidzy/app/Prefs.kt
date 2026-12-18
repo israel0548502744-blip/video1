@@ -19,6 +19,8 @@ object Prefs {
     var dark by mutableStateOf(true); private set
     /** Where model packs are downloaded from: a folder URL holding manifest.json and the files. */
     var packUrl by mutableStateOf(""); private set
+    /** Experimental: run Wan's video model on the GPU (OpenCL). Read when the engine loads. */
+    var gpuExperimental by mutableStateOf(false); private set
 
     fun load(ctx: Context) {
         val p = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).also { sp = it }
@@ -26,12 +28,14 @@ object Prefs {
         includePrompts = p.getBoolean("prompts", false)
         dark = p.getBoolean("dark", true)
         packUrl = p.getString("pack_url", "") ?: ""
+        gpuExperimental = p.getBoolean("gpu_experimental", false)
         L.verbose = debugMode
     }
 
     fun saveDebug(on: Boolean) { debugMode = on; L.verbose = on; sp?.edit()?.putBoolean("debug", on)?.apply(); L.i("settings", "test mode ${if (on) "on" else "off"}") }
     fun saveIncludePrompts(on: Boolean) { includePrompts = on; sp?.edit()?.putBoolean("prompts", on)?.apply(); L.i("settings", "include prompts ${if (on) "on" else "off"}") }
     fun saveDark(on: Boolean) { dark = on; sp?.edit()?.putBoolean("dark", on)?.apply(); L.i("settings", "look ${if (on) "dark" else "light"}") }
+    fun saveGpuExperimental(on: Boolean) { gpuExperimental = on; sp?.edit()?.putBoolean("gpu_experimental", on)?.apply(); L.i("settings", "experimental GPU ${if (on) "on" else "off"}") }
     fun savePackUrl(url: String) { packUrl = url.trim(); sp?.edit()?.putString("pack_url", packUrl)?.apply(); L.i("settings", "pack url changed") }
 
     /** How a prompt appears in logs: in full only when the user allowed it. */

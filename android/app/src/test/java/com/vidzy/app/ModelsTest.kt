@@ -60,10 +60,10 @@ class ModelsTest {
 
     @Test fun rcmSigmasRejectBadInput() {
         for (bad in listOf(0, 5)) {
-            try { FewStep.rcmSigmas(bad); org.junit.Assert.fail("steps $bad") } catch (_: IllegalArgumentException) {}
+            try { FewStep.rcmSigmas(bad); org.junit.Assert.fail("steps $bad") } catch (e: IllegalArgumentException) {}
         }
-        try { FewStep.sigmasOption(listOf(0.5f, 0.6f, 0f)); org.junit.Assert.fail("rising") } catch (_: IllegalArgumentException) {}
-        try { FewStep.sigmasOption(listOf(0.9f, 0.1f)); org.junit.Assert.fail("no zero") } catch (_: IllegalArgumentException) {}
+        try { FewStep.sigmasOption(listOf(0.5f, 0.6f, 0f)); org.junit.Assert.fail("rising") } catch (e: IllegalArgumentException) {}
+        try { FewStep.sigmasOption(listOf(0.9f, 0.1f)); org.junit.Assert.fail("no zero") } catch (e: IllegalArgumentException) {}
     }
 
     @Test fun distilledPresetsRunWithoutCfg() {

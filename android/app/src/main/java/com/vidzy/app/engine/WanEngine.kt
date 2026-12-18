@@ -113,6 +113,12 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
         }
         closeStep(true)
         L.i("wan", "native generation ${System.currentTimeMillis() - t0} ms, ${frames.size} frames", run.id)
+        // The encoder reads width·height·3 bytes per frame; a short frame would crash the app.
+        val need = p.width * p.height * 3
+        if (frames.isEmpty()) throw IllegalStateException("Wan סיים בלי להחזיר אף פריים")
+        frames.firstOrNull { it.size < need }?.let {
+            throw IllegalStateException("Wan החזיר פריים בגודל לא צפוי (${it.size} בתים במקום $need)")
+        }
 
         onProgress(Neodragon.Progress("save", 0f, ""))
         var poster: Bitmap? = null
@@ -134,7 +140,7 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
             } catch (e: Throwable) { enc.abort(); throw e }
         }
         L.i("wan", "video ${p.width}x${p.height}, ${frames.size} frames, ${out.length() shr 10} KB", run.id)
-        return GenResult(out, poster!!, frames.size, p.width, p.height, spec.fps)
+        return GenResult(out, poster ?: throw IllegalStateException("לא נוצרה תמונה מהסרטון"), frames.size, p.width, p.height, spec.fps)
     }
 
     override fun close() {

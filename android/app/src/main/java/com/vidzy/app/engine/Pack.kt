@@ -143,30 +143,41 @@ object Packs {
         val need = m.files.sumOf { maxOf(0L, it.size - file(ctx, id, it.name).length()) }
         if (need > free - (500L shl 20)) throw IllegalStateException("אין מספיק מקום: צריך ${need shr 20} MB, פנויים ${free shr 20} MB")
         file(ctx, id, "manifest.json.new").writeText(mText)
-        var done = m.files.sumOf { minOf(file(ctx, id, it.name).length(), it.size) }
+        // Bytes counted as done: every file's bytes on disk, up to its size. While a file is fetched,
+        // the progress is the other files' share plus this file's bytes, so retries and a server
+        // that restarts the file (200 instead of 206) don't make the bar jump or go backwards.
+        var done = m.files.sumOf { Dl.counted(file(ctx, id, it.name).length(), it.size) }
         L.i("download", "pack $id v${m.version}: ${m.files.size} files, ${m.totalBytes shr 20} MB, ${need shr 20} MB to fetch")
         for ((i, f) in m.files.withIndex()) {
             val out = file(ctx, id, f.name)
             if (out.length() == f.size && verified(ctx, id, f)) continue
-            if (shareFrom(ctx, id, f)) { done += f.size; continue }
-            if (out.length() > f.size) out.delete()
+            val others = done - Dl.counted(out.length(), f.size)
+            if (shareFrom(ctx, id, f)) { done = others + f.size; continue }
             var attempt = 0
             while (true) {
-                if (cancelled()) throw kotlin.coroutines.cancellation.CancellationException("download cancelled")
+                if (cancelled()) throw kotlin.coroutines.cancellation.CancellationException("ההורדה בוטלה")
+                val start = Dl.resumeFrom(out.length(), f.size)
+                if (start == 0L && out.exists()) out.delete()
                 try {
-                    val before = out.length()
-                    if (before > 0) L.i("download", "resume ${f.name} at ${before shr 20} MB")
-                    fetchTo(f.url ?: "$base/${f.name}", out, f.size, cancelled) { n -> onProgress(Progress(f.name, i, m.files.size, done + n, m.totalBytes)) }
-                    done += f.size - before
+                    if (start > 0) L.i("download", "resume ${f.name} at ${start shr 20} MB")
+                    fetchTo(f.url ?: "$base/${f.name}", f.name, out, f.size, cancelled) { have ->
+                        onProgress(Progress(f.name, i, m.files.size, others + have, m.totalBytes))
+                    }
                     break
                 } catch (e: kotlin.coroutines.cancellation.CancellationException) { throw e }
                 catch (e: Exception) {
-                    attempt++
+                    if (Dl.isNoSpace(e)) { L.e("download", "${f.name}: disk full", e); throw IllegalStateException(Dl.NO_SPACE, e) }
+                    if (e is HttpError && !Dl.retryable(e.code)) throw IllegalStateException(e.message, e)
+                    // A try that brought new bytes starts the count again: a long download over a
+                    // shaky connection is not given up after a few drops.
+                    attempt = if (out.length() > start) 1 else attempt + 1
                     L.w("download", "${f.name} attempt $attempt failed: ${e.message}")
-                    if (attempt >= 4) throw e
-                    Thread.sleep(2000L * attempt)
+                    if (attempt >= Dl.MAX_TRIES_WITHOUT_PROGRESS)
+                        throw IllegalStateException("ההורדה של ${f.name} נכשלה כמה פעמים ברצף (${e.message}). מה שכבר ירד נשמר, ואפשר להמשיך אחר כך", e)
+                    sleep(Dl.backoffMs(attempt), cancelled)
                 }
             }
+            done = others + f.size
             if (!verified(ctx, id, f, force = true)) {
                 out.delete()
                 throw IllegalStateException("הקובץ ${f.name} הגיע פגום (בדיקת תקינות נכשלה), יורד מחדש בניסיון הבא")
@@ -234,40 +245,58 @@ object Packs {
             c.connectTimeout = 20000; c.readTimeout = 30000
             if (from > 0) c.setRequestProperty("Range", "bytes=$from-")
             val code = c.responseCode
-            if (code in 300..399) { u = URL(URL(u), c.getHeaderField("Location")).toString(); c.disconnect(); return@repeat }
+            if (code in 300..399) {
+                val loc = c.getHeaderField("Location")
+                c.disconnect()
+                if (loc.isNullOrBlank()) throw HttpError(code, "השרת הפנה להורדה בלי כתובת (HTTP $code)")
+                u = URL(URL(u), loc).toString(); return@repeat
+            }
             return c
         }
-        throw IllegalStateException("too many redirects")
+        throw HttpError(310, "יותר מדי הפניות בדרך לקובץ")
     }
 
     private fun fetchSmall(url: String): ByteArray {
         val c = open(url, 0)
         try {
-            if (c.responseCode != 200) throw IllegalStateException("HTTP ${c.responseCode} ל-${url.substringAfterLast('/')}")
+            if (c.responseCode != 200) throw HttpError(c.responseCode, Dl.httpMessage(c.responseCode, url.substringAfterLast('/')))
             return c.inputStream.readBytes()
         } finally { c.disconnect() }
     }
 
-    private fun fetchTo(url: String, out: File, size: Long, cancelled: () -> Boolean, progress: (Long) -> Unit) {
+    /** Waits [ms], but returns as soon as the user cancels. */
+    private fun sleep(ms: Long, cancelled: () -> Boolean) {
+        val until = System.currentTimeMillis() + ms
+        while (System.currentTimeMillis() < until) {
+            if (cancelled()) throw kotlin.coroutines.cancellation.CancellationException("ההורדה בוטלה")
+            Thread.sleep(250)
+        }
+    }
+
+    /** Fetches [url] into [out] from its current length; [progress] gets this file's bytes so far. */
+    private fun fetchTo(url: String, name: String, out: File, size: Long, cancelled: () -> Boolean, progress: (Long) -> Unit) {
         val from = out.length()
         val c = open(url, from)
         try {
             val code = c.responseCode
+            if (code == 416 && from > 0) out.delete()  // the next try starts from 0
+            if (code != 200 && code != 206) throw HttpError(code, Dl.httpMessage(code, name))
             val append = code == 206
-            if (code != 200 && code != 206) throw IllegalStateException("HTTP $code")
             RandomAccessFile(out, "rw").use { raf ->
                 if (append) raf.seek(from) else raf.setLength(0)
                 var have = if (append) from else 0L
+                progress(have)
                 val buf = ByteArray(1 shl 18)
-                var last = 0L
+                var last = have
                 c.inputStream.use { ins ->
                     while (true) {
-                        if (cancelled()) throw kotlin.coroutines.cancellation.CancellationException("download cancelled")
+                        if (cancelled()) throw kotlin.coroutines.cancellation.CancellationException("ההורדה בוטלה")
                         val n = ins.read(buf); if (n < 0) break
                         raf.write(buf, 0, n); have += n
-                        if (have - last > (4 shl 20)) { last = have; progress(have - from) }
+                        if (have - last > (4 shl 20)) { last = have; progress(have) }
                     }
                 }
+                progress(have)
                 if (have != size) throw IllegalStateException("התקבלו ${have} מתוך ${size} בתים")
             }
         } finally { c.disconnect() }
@@ -276,26 +305,43 @@ object Packs {
     // ---- import from a folder ---------------------------------------------------------------
 
     /** Copies a pack from a folder the user picked (e.g. copied to the phone over USB). */
-    fun importFolder(ctx: Context, id: String, tree: Uri, onProgress: (Progress) -> Unit) {
+    fun importFolder(ctx: Context, id: String, tree: Uri, cancelled: () -> Boolean, onProgress: (Progress) -> Unit) {
         val root = DocumentFile.fromTreeUri(ctx, tree) ?: throw IllegalStateException("לא ניתן לפתוח את התיקייה")
         val mf = root.findFile("manifest.json") ?: throw IllegalStateException("אין בתיקייה manifest.json")
-        val mText = ctx.contentResolver.openInputStream(mf.uri)!!.use { String(it.readBytes()) }
-        val m = Manifest.parse(mText)
+        fun open(d: DocumentFile) = ctx.contentResolver.openInputStream(d.uri)
+            ?: throw IllegalStateException("לא ניתן לקרוא את ${d.name} מהתיקייה")
+        val mText = open(mf).use { String(it.readBytes()) }
+        val m = runCatching { Manifest.parse(mText) }.getOrElse { throw IllegalStateException("הקובץ manifest.json בתיקייה פגום: ${it.message}", it) }
         require(m.id == id) { "החבילה בתיקייה היא '${m.id}', לא '$id'" }
-        L.i("import", "pack $id from folder: ${m.files.size} files")
-        var done = 0L
+        val todo = m.files.filterNot { file(ctx, id, it.name).length() == it.size && verified(ctx, id, it) }
+        val need = todo.sumOf { it.size }
+        val free = ctx.filesDir.usableSpace
+        if (need > free - (500L shl 20)) throw IllegalStateException("אין מספיק מקום: צריך ${need shr 20} MB, פנויים ${free shr 20} MB")
+        // The old manifest goes first: a half-copied pack must not look installed.
+        if (todo.isNotEmpty()) file(ctx, id, "manifest.json").delete()
+        L.i("import", "pack $id from folder: ${m.files.size} files, ${todo.size} to copy (${need shr 20} MB)")
+        var done = m.totalBytes - need
         for ((i, f) in m.files.withIndex()) {
+            if (f !in todo) continue
+            if (cancelled()) throw kotlin.coroutines.cancellation.CancellationException("הייבוא בוטל")
             val out = file(ctx, id, f.name)
-            if (out.length() == f.size && verified(ctx, id, f)) { done += f.size; continue }
             val src = root.findFile(f.name) ?: throw IllegalStateException("חסר בתיקייה: ${f.name}")
-            ctx.contentResolver.openInputStream(src.uri)!!.use { ins ->
-                out.outputStream().use { os ->
-                    val buf = ByteArray(1 shl 20); var n: Int; var w = 0L
-                    while (ins.read(buf).also { n = it } >= 0) {
-                        os.write(buf, 0, n); w += n
-                        if (w % (32 shl 20) < n) onProgress(Progress(f.name, i, m.files.size, done + w, m.totalBytes))
+            try {
+                open(src).use { ins ->
+                    out.outputStream().use { os ->
+                        val buf = ByteArray(1 shl 20); var n: Int; var w = 0L
+                        while (ins.read(buf).also { n = it } >= 0) {
+                            if (cancelled()) throw kotlin.coroutines.cancellation.CancellationException("הייבוא בוטל")
+                            os.write(buf, 0, n); w += n
+                            if (w % (32 shl 20) < n) onProgress(Progress(f.name, i, m.files.size, done + minOf(w, f.size), m.totalBytes))
+                        }
                     }
                 }
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) { out.delete(); throw e }
+            catch (e: Exception) {
+                out.delete()
+                if (Dl.isNoSpace(e)) throw IllegalStateException("אין מספיק מקום פנוי בטלפון כדי לסיים את הייבוא", e)
+                throw e
             }
             done += f.size
             if (!verified(ctx, id, f, force = true)) throw IllegalStateException("הקובץ ${f.name} פגום")

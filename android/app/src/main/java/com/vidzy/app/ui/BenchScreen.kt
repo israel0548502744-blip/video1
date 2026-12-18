@@ -102,8 +102,7 @@ fun BenchScreen() {
             }
         }
         SoftButton("ייצוא כל המדידות ל-CSV", Modifier.fillMaxWidth(), icon = Icons.Rounded.TableChart, enabled = runs.isNotEmpty()) {
-            runCatching { Export.share(ctx, Export.benchmarkCsv(ctx), "text/csv") }
-                .onFailure { L.e("ui", "csv export failed", it); Jobs.message = "הייצוא נכשל: ${it.message}" }
+            Export.shareLater(ctx, "text/csv", { Jobs.message = it }) { Export.benchmarkCsv(it) }
         }
     }
 }

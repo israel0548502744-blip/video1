@@ -118,9 +118,13 @@ object L {
     /** Every line on disk (older sessions too), oldest first; capped so the screen stays fast. */
     fun readAll(limit: Int = 20000): List<Event> {
         flush()
-        val out = ArrayList<Event>()
-        for (f in files()) f.useLines { lines -> lines.forEach { l -> Event.parse(l)?.let { out += it } } }
-        return if (out.size > limit) out.subList(out.size - limit, out.size) else out
+        // Up to 50 MB of logs: keep only the last [limit] lines while reading, or a full log folder
+        // runs the reports screen out of memory.
+        val q = ArrayDeque<Event>(minOf(limit, 4096))
+        for (f in files()) f.useLines { lines ->
+            lines.forEach { l -> Event.parse(l)?.let { if (q.size == limit) q.removeFirst(); q.addLast(it) } }
+        }
+        return q.toList()
     }
 
     fun files(): List<File> = (dir.listFiles { f -> f.name.startsWith("log-") && f.name.endsWith(".jsonl") } ?: emptyArray())

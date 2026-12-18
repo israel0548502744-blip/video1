@@ -12,7 +12,29 @@ import java.util.zip.ZipOutputStream
 
 /** Packs the logs and phone details into a zip and opens Android's share menu. Nothing is sent by itself. */
 object Export {
-    private fun shareDir(ctx: Context) = File(ctx.cacheDir, "share").apply { mkdirs() }
+    /** Old exports are removed each time, so the cache doesn't fill up with 50 MB zips. */
+    private fun shareDir(ctx: Context) = File(ctx.cacheDir, "share").apply {
+        mkdirs()
+        val old = System.currentTimeMillis() - 60 * 60_000L
+        listFiles()?.filter { it.isFile && it.lastModified() < old }?.forEach { it.delete() }
+    }
+
+    /**
+     * Builds the file with [make] away from the main thread (zipping up to 50 MB of logs there
+     * freezes the screen, and Android may offer to close the app), then opens the share menu.
+     * [onError] gets a Hebrew message on the main thread.
+     */
+    fun shareLater(ctx: Context, mime: String, onError: (String) -> Unit, make: (Context) -> File) {
+        val app = ctx.applicationContext
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        Thread({
+            val r = runCatching { make(app) }
+            main.post {
+                r.onSuccess { f -> runCatching { share(ctx, f, mime) }.onFailure { L.e("export", "share failed", it); onError("השיתוף נכשל: ${it.message}") } }
+                    .onFailure { L.e("export", "export failed", it); onError("הייצוא נכשל: ${it.message}") }
+            }
+        }, "vidzy-export").start()
+    }
 
     fun reportZip(ctx: Context): File {
         L.i("export", "building report zip")
@@ -22,9 +44,11 @@ object Export {
         ZipOutputStream(out.outputStream().buffered()).use { z ->
             fun put(name: String, bytes: ByteArray) { z.putNextEntry(ZipEntry(name)); z.write(bytes); z.closeEntry() }
             put("device.txt", Device.text(ctx).toByteArray())
-            for (f in L.files()) put("logs/${f.name}", f.readBytes())
-            Runs.file().takeIf { it.exists() }?.let { put("runs.jsonl", it.readBytes()) }
-            Crashes.file().takeIf { it.exists() }?.let { put("crashes.jsonl", it.readBytes()) }
+            // Streamed file by file: reading a 10 MB log into one array at a time is not needed.
+            fun putFile(name: String, f: File) { z.putNextEntry(ZipEntry(name)); f.inputStream().use { it.copyTo(z) }; z.closeEntry() }
+            for (f in L.files()) putFile("logs/${f.name}", f)
+            Runs.file().takeIf { it.exists() }?.let { putFile("runs.jsonl", it) }
+            Crashes.file().takeIf { it.exists() }?.let { putFile("crashes.jsonl", it) }
             put("benchmark.csv", Bench.csv(Runs.all()).toByteArray())
         }
         return out

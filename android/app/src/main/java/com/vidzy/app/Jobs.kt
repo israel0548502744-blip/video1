@@ -16,6 +16,7 @@ import com.vidzy.app.engine.GenRequest
 import com.vidzy.app.engine.GenResult
 import com.vidzy.app.engine.Neodragon
 import com.vidzy.app.engine.Packs
+import com.vidzy.app.engine.QnnNative
 import com.vidzy.app.engine.Quality
 import com.vidzy.app.engine.ModelSpec
 import com.vidzy.app.engine.Models
@@ -141,6 +142,9 @@ object Jobs {
 
     private fun engineFor(ctx: Context): Neodragon {
         val m = Packs.manifest(ctx, Packs.NEODRAGON) ?: throw IllegalStateException("המודל Neodragon לא מותקן. אפשר להוריד אותו במסך המודלים")
+        // Raw QNN binaries (no graphs in the manifest): check the chip and the NPU runner before
+        // anything loads, so the user gets one clear sentence instead of an error mid-way.
+        if (m.graphs.isEmpty()) QnnNative.check(ctx)?.let { throw IllegalStateException(it) }
         val key = "${m.id}:${m.version}"
         if (engine == null || enginePack != key) {
             engine?.close()
@@ -184,6 +188,7 @@ object Jobs {
             "mode" to if (fromImage) "image" else "text", "resumed_from" to req.resume?.runId)
         val (rec, res) = Runs.track("generate", "neodragon", params) { run ->
             withContext(Dispatchers.Default) {
+                wan.values.forEach { it.close() }; wan.clear()  // Wan's CPU weights are not needed meanwhile
                 val e = engineFor(ctx)
                 e.generate(req, run, videoFile(ctx, run.id), cancelCheck()) { p ->
                     update(JobState(JobKind.GENERATE, p.step, p.fraction, p.detail))

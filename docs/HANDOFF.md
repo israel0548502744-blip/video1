@@ -10,7 +10,7 @@
 | apk-3 | Wan 2.1 1.3B and Wan 2.2 5B on the CPU via stable-diffusion.cpp; model cards for all four models; model picker in create/benchmark. First build in the public repo israel0548502744-blip/video1 (CI counts from 3 there) | CI build + 27 tests; JNI bridge run for real on x86 with the real model (see below); not on a phone |
 
 The NPU path (ORT 1.29 + QNN 2.51 + EPContext wrapper) is proven on the S25 by the canary.
-Neodragon itself has not run (no pack: waiting for access to the private binaries).
+Neodragon itself has not run on a phone yet (the public binaries are wired in on agents/neodragon-npu; not built or tested).
 
 ## Wan on the CPU (stable-diffusion.cpp)
 
@@ -96,7 +96,7 @@ State before this: nothing had run on a phone.
 - Anything on a device. The first thing to do on the S25: Benchmark tab, "בדיקת NPU", 3 runs. It
   proves ORT 1.29 + QNN 2.51 + the EPContext wrapper path work on the phone, and gives load and
   execute times.
-- The Neodragon engine end to end: no pack exists yet (see below).
+- The Neodragon engine end to end: never built or run on a phone (see The pack).
 - `convert/make_pack.py` was tested only with synthetic qnn-context-binary-utility JSON; the
   wrapper it writes mirrors the attributes of the one ORT generated for the canary
   (EPContext, embed_mode 0, source QNNExecutionProvider, ep_sdk_version), but was never loaded
@@ -126,17 +126,28 @@ list falls back to the run record (the prompt there is often only a hash, so it 
 
 Neodragon graphs come from the community port AbrahamPaulJ/neodragon-demo (Clear BSD), which runs
 on an S25 Ultra (49 frames in ~24-27 s). Its compiled binaries (`<graph>_v79.bin`, QAIRT 2.49,
-~7.9 GB) are on Hugging Face at `AbrahamPJ/neodragon-npu-s25u`, which is a **private** repo:
-access must be requested from the author. The host-side assets (pipeline_config.json, *.ndw,
-tokenizer files) are produced by their `work/export/export_app_assets.py` and
-`export_video_structure.py` from the Neodragon weights; they are not committed in their repo.
+SM8750 only) and the host-side assets are on Hugging Face at `AbrahamPJ/neodragon-npu-s25u`,
+which is **public** (BSD-3-Clause-Clear; verified 2026-12-18: 13 bins, about 8.5 GB in all,
+sizes and LFS SHA-256 match `engine/Models.kt`).
 
-To build: a Linux x86 machine with QAIRT 2.49+ installed, then
+Since branch agents/neodragon-npu the app downloads that repo itself (Models tab, weights first,
+resumable, size + SHA-256 checked) and runs the raw bins with a direct QNN runner
+(`cpp/vidzy_qnn.cpp`, ported from neodragon-demo's ndqnn.cpp, Clear BSD; Kotlin side
+`engine/QnnDirect.kt`). No conversion step. `Neodragon.kt` picks the runner: a manifest with
+graphs (a pack made by convert/make_pack.py) uses ORT + QNN EP (`GraphCache`), the downloaded
+model uses `QnnDirectCache`.
+
+The runner needs the QNN SDK headers at build time only (not shipped). `native/fetch_qnn_headers.py`
+copies them from `$QNN_SDK_ROOT` if set, otherwise reads only `include/QNN/**` out of the public
+QAIRT 2.49 Community zip with HTTP range requests and checks each file against
+`native/qnn_headers_2.49.0.260730.sha256`. Without headers the build still passes, but
+libvidzy_qnn.so is missing and the Neodragon card says so in Hebrew.
+
+The old path still works: on Linux x86 with QAIRT 2.49+,
 
     python3 convert/make_pack.py --bins <bins> --assets <assets> --qairt <qairt-root> --out pack/neodragon-sm8750
 
-Host the folder (any static HTTPS server) and paste its URL in the Models tab, or copy it to the
-phone and use "ייבוא מהטלפון".
+then copy the folder to the phone and use "ייבוא חבילה מתיקייה בטלפון".
 
 A context binary needs a runtime at least as new as its compiler: 2.49 binaries on the app's
 2.51 runtime is fine. Any recompile must pin onnxruntime==1.29.0 (IR 13; newer ORT writes IR 14,

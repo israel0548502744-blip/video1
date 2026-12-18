@@ -16,10 +16,13 @@ class ModelsTest {
             assertTrue(m.id, m.files.isNotEmpty())
             for (f in m.files) {
                 assertTrue(f.name, f.size > 0)
-                assertTrue(f.name, Regex("[0-9a-f]{64}").matches(f.sha256))
+                // Every large file is hash-checked; only small text files outside Git LFS (Neodragon's
+                // tokenizer and config files, for which Hugging Face gives no SHA-256) are size-only.
+                if (f.sha256.isEmpty()) assertTrue("${f.name} needs a SHA-256", f.size < 2_000_000)
+                else assertTrue(f.name, Regex("[0-9a-f]{64}").matches(f.sha256))
                 assertTrue(f.name, f.url.startsWith("https://"))
             }
-            assertTrue(m.id, m.presets.isNotEmpty())
+            if (m.backend == com.vidzy.app.engine.Backend.CPU) assertTrue(m.id, m.presets.isNotEmpty())
         }
     }
 

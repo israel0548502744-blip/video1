@@ -24,3 +24,20 @@ add_library(vidzy_sd SHARED vidzy_sd.cpp)
 target_include_directories(vidzy_sd PRIVATE ${SDCPP_DIR}/include)
 target_link_libraries(vidzy_sd PRIVATE stable-diffusion log)
 target_link_options(vidzy_sd PRIVATE -Wl,--gc-sections -Wl,-z,max-page-size=16384)
+
+# Neodragon on the NPU: an in-process QNN runner for raw context binaries (vidzy_qnn.cpp, ported
+# from neodragon-demo, Clear BSD). It needs the QNN SDK headers at build time only; Gradle runs
+# native/fetch_qnn_headers.py first. Without the headers the app still builds and Neodragon shows
+# a clear message instead of running. The QNN libraries are dlopen'd from the qnn-runtime AAR.
+set(QNN_INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qnn/include)
+if(EXISTS ${QNN_INCLUDE}/QNN/QnnInterface.h)
+    add_library(vidzy_qnn SHARED vidzy_qnn.cpp)
+    # Both roots: the file includes "QNN/QnnBackend.h", the SDK's own headers include siblings unqualified.
+    target_include_directories(vidzy_qnn PRIVATE ${QNN_INCLUDE} ${QNN_INCLUDE}/QNN)
+    target_link_libraries(vidzy_qnn PRIVATE android log dl)
+    target_compile_options(vidzy_qnn PRIVATE -O2 -fvisibility=hidden -Wall)
+    target_link_options(vidzy_qnn PRIVATE -Wl,-z,max-page-size=16384)
+    message(STATUS "vidzy_qnn: building the NPU runner with headers from ${QNN_INCLUDE}")
+else()
+    message(WARNING "vidzy_qnn: QNN headers missing (${QNN_INCLUDE}/QNN); Neodragon will not run on this build")
+endif()

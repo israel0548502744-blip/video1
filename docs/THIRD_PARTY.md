@@ -1,6 +1,6 @@
 # Third-party components
 
-## Neodragon pipeline port (engine/ClipTokenizer.kt, T5Tokenizer.kt, Scheduler.kt, LatentOps.kt, AppAssets.kt, VideoStructure.kt, and the pipeline order in Neodragon.kt)
+## Neodragon pipeline port (engine/ClipTokenizer.kt, T5Tokenizer.kt, Scheduler.kt, LatentOps.kt, AppAssets.kt, VideoStructure.kt, the pipeline order in Neodragon.kt, and cpp/vidzy_qnn.cpp, a renamed copy of ndqnn.cpp)
 
 From https://github.com/AbrahamPaulJ/neodragon-demo, used under the Clear BSD License:
 
@@ -52,6 +52,21 @@ governed by Qualcomm's own license.
 gradlew, gradlew.bat and gradle/wrapper/gradle-wrapper.jar are from Gradle and
 are licensed under the Apache License 2.0.
 ```
+
+## Neodragon NPU binaries (downloaded by the app, not in the APK)
+
+https://huggingface.co/AbrahamPJ/neodragon-npu-s25u by Abraham Paul J: QNN context binaries
+(`<graph>_v79.bin`, QAIRT 2.49, SM8750) and host assets (`assets/`), compiled from the Neodragon
+weights of Qualcomm AI Research. The model card states BSD-3-Clause-Clear. Copy the model card and
+license into docs/legal-evidence/ before any public release, and check the Qualcomm weights'
+own terms too.
+
+## QNN SDK headers (build time only, not committed, not shipped)
+
+`include/QNN/**` from Qualcomm AI Runtime (QAIRT) Community 2.49.0.260730, fetched by
+native/fetch_qnn_headers.py into android/app/src/main/cpp/third_party/qnn (gitignored) and used
+only to compile libvidzy_qnn.so. Covered by Qualcomm's SDK license; check it before any public
+release.
 
 ## Neodragon model (Qualcomm AI Research)
 

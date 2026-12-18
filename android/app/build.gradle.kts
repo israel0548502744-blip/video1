@@ -93,7 +93,13 @@ android {
 val fetchSdcpp by tasks.registering(Exec::class) {
     commandLine("bash", rootProject.file("../native/fetch_sdcpp.sh").absolutePath)
 }
-tasks.matching { it.name.startsWith("configureCMake") || it.name.startsWith("buildCMake") }.configureEach { dependsOn(fetchSdcpp) }
+// Fetches the QNN SDK headers for Neodragon's NPU runner (vidzy_qnn). Optional: never fails the
+// build; without them CMake skips the runner and the app says Neodragon can't run on this build.
+val fetchQnnHeaders by tasks.registering(Exec::class) {
+    commandLine("python3", rootProject.file("../native/fetch_qnn_headers.py").absolutePath)
+    isIgnoreExitValue = true
+}
+tasks.matching { it.name.startsWith("configureCMake") || it.name.startsWith("buildCMake") }.configureEach { dependsOn(fetchSdcpp, fetchQnnHeaders) }
 
 dependencies {
     // ONNX Runtime with the Qualcomm QNN execution provider, the same pair Sculpzy runs TripoSG with.

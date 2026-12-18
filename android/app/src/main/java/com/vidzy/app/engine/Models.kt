@@ -64,12 +64,51 @@ object Models {
         "$HF/city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q4_K_M.gguf",
         3_655_145_312, "17cf97a5bbbc60a646d6105b832b6f657ce904a8a1ad970e4b59df0c67584a40")
 
+    /** Abraham Paul Jose's public build of Neodragon for the Snapdragon 8 Elite (BSD-3-Clause-Clear). */
+    const val NEODRAGON_REPO = "$HF/AbrahamPJ/neodragon-npu-s25u/resolve/main"
+
+    private fun nd(graph: String, size: Long, sha: String) =
+        RemoteFile(QnnDirectCache.binName(graph), "$NEODRAGON_REPO/${QnnDirectCache.binName(graph)}", size, sha)
+    /** Small host-side files. The text files are not in Git LFS, so Hugging Face gives no SHA-256
+     *  for them: only their size is checked ("" = no hash). */
+    private fun ndAsset(name: String, size: Long, sha: String = "") = RemoteFile(name, "$NEODRAGON_REPO/assets/$name", size, sha)
+
+    /**
+     * Neodragon: QNN context binaries compiled with QAIRT 2.49 for SM8750 (Hexagon V79), run by the
+     * in-process QNN runner ([QnnDirectCache]). Sizes and hashes were read from the Hugging Face API
+     * on 2026-12-18 (the build session downloaded the files and matched sizes and LFS hashes).
+     * Weights first, in pipeline order; the 13 graphs the app runs, not the repo's unused variants.
+     */
     val NEODRAGON = ModelSpec(
         id = Packs.NEODRAGON, title = "Neodragon",
-        subtitle = "Qualcomm AI Research · טקסט לווידאו · 49 פריימים",
-        backend = Backend.NPU, availability = Availability.WAITING_ACCESS,
-        status = "הקבצים המקומפלים ל-NPU נמצאים במאגר פרטי ב-Hugging Face; ממתינים לאישור גישה. כשתהיה כתובת חבילה, מורידים אותה כאן.",
-        license = "BSD-3-Clause-Clear (קוד); רישיון המשקלות טרם נבדק",
+        subtitle = "Qualcomm AI Research · טקסט לווידאו על ה-NPU · 49 פריימים",
+        backend = Backend.NPU, availability = Availability.DOWNLOAD,
+        status = "רץ על ה-NPU של Snapdragon 8 Elite בלבד. הקבצים מהבנייה הציבורית של Abraham Paul Jose ב-Hugging Face. בטלפון עוד לא נבדק אצלנו.",
+        license = "BSD-3-Clause-Clear (משקלות Qualcomm, קבצי ה-NPU והקוד של neodragon-demo); רישיון QAIRT של Qualcomm לספריות ה-NPU",
+        files = listOf(
+            nd("cliplp", 249_451_112, "135afbb0de6d9d02f6808c135f6ad29654a561b1228e478f53fd74035451a91f"),
+            nd("clipg", 1_402_277_416, "14b3eedffae9d043d8abb6109feb601b4039e377944ae7770e77dc839fcd47cc"),
+            nd("distilt5f", 260_050_504, "5a359f74ca88ea3d382e9045a2a2020749ad3fac6b79851cb3f0987430d1d17b"),
+            nd("ctxadaptfp16", 260_531_784, "3a36983433862425e84375d09696f42d7c5f08ffdb93ab775955b16ab9f38be0"),
+            nd("clipl", 233_993_824, "70f33dd9861dd4c55e94cf9d712b8065e5207f22e0c8a9abc2d213d8fa2424e9"),
+            nd("ssd1bunet", 1_358_184_480, "9e5e13d33edee384a1c4c742bfd2fe03c3be5500beb4c190b738e0dee628ab0a"),
+            nd("ssd1bvaedec", 85_467_216, "562bf3c50d9ae6e7e9c9c2f6b9646d59512e511a0de22b7c5e8ebccfd861e90b"),
+            nd("vaeenc", 41_667_768, "16ea108929fdd311179a1317c77542926986b3225c377cf3275bf2218ceb1c65"),
+            nd("mmdit_s0fs", 1_525_163_128, "2e8f1424946b685dcf452645195d3b07e7a3c3a4319ec5477d6acc7d043799c3"),
+            nd("mmdit_s1fs", 1_533_523_064, "ffde0039df8dfacd7bd45d272f710a7ba8d6e26cd1b117511bfa78932c00a78b"),
+            nd("mmdit_s2fs", 1_573_344_888, "1c3a469b8035809a7ef49e767ab2a1bf9c6268c705c01175e11b65db8713bf52"),
+            nd("vaedecsn", 12_104_632, "8e4f6932a1868c95931852986b9d1ad34df37d21b872921be5cb80891e41bd3b"),
+            nd("quicksrm2x", 377_880, "ed68c4f6087d33fdcdde7fbee0b677890770f5f000cfa114dd641a74636edd25"),
+            ndAsset("mmdit_temb.ndw", 33_055_080, "29ab941f7f8b144efee864e6e8d80763072f4ead5f439777ce8fea1ac94e8677"),
+            ndAsset("ssd1b_addembed.ndw", 20_981_936, "eb3d5671fc56962110d5591a01d8167324785823088bcc6570fee371a5f881bd"),
+            ndAsset("video_structure.ndw", 4_402_736, "dc937773f691f54ba4b664964992e15d805f55c1495d8a5c09481779bf11cbf7"),
+            ndAsset("video_structure.json", 12_972),
+            ndAsset("pipeline_config.json", 565),
+            ndAsset("clip_vocab.json", 1_059_962),
+            ndAsset("clip_merges.txt", 524_619),
+            ndAsset("t5_unigram.tsv", 649_836),
+        ),
+        fps = 24,
     )
 
     val WAN21 = ModelSpec(

@@ -25,9 +25,11 @@ import com.vidzy.app.JobKind
 import com.vidzy.app.Jobs
 import com.vidzy.app.Prefs
 import com.vidzy.app.engine.Availability
+import com.vidzy.app.engine.Backend
 import com.vidzy.app.engine.ModelSpec
 import com.vidzy.app.engine.Models
 import com.vidzy.app.engine.Packs
+import com.vidzy.app.engine.QnnNative
 import com.vidzy.app.log.Device
 import com.vidzy.app.log.Mem
 
@@ -77,7 +79,6 @@ private fun ModelCard(spec: ModelSpec, modifier: Modifier, tick: Int, idle: Bool
     val ctx = LocalContext.current
     val state = remember(tick, idle) { Packs.state(ctx, spec.id) }
     val disk = remember(tick, idle) { Packs.diskBytes(ctx, spec.id) }
-    var url by remember { mutableStateOf(Prefs.packUrl) }
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) Jobs.import(ctx, uri)
     }
@@ -114,32 +115,28 @@ private fun ModelCard(spec: ModelSpec, modifier: Modifier, tick: Int, idle: Bool
             Text("${state.manifest.files.size} קבצים · ${Fmt.bytes(state.bytes)}", color = C.Sub, fontSize = 12.sp)
         }
 
-        // Models with fixed file addresses (Wan): one button.
+        // Neodragon runs only on the Snapdragon 8 Elite: say so before an 8.6 GB download.
+        val chipWhy = if (spec.backend == Backend.NPU && spec.availability == Availability.DOWNLOAD)
+            QnnNative.unsupportedChip(Device.chip(), android.os.Build.SOC_MODEL) else null
+        if (chipWhy != null && state !is Packs.State.Ready) {
+            Spacer(Modifier.height(8.dp))
+            Chip("לא נתמך בטלפון הזה", strong = true)
+            Text(Txt.bidi(chipWhy), color = C.Sub, fontSize = 12.sp)
+        }
+        // Models with fixed file addresses (Wan, Neodragon): one button.
         if (spec.availability == Availability.DOWNLOAD && state !is Packs.State.Ready) {
             Spacer(Modifier.height(10.dp))
             PrimaryButton(if (state is Packs.State.Partial || disk > 0) "המשך הורדה" else "הורדה (${Fmt.bytes(spec.totalBytes)})",
-                Modifier.fillMaxWidth(), icon = Icons.Rounded.CloudDownload, enabled = idle) { Jobs.downloadModel(ctx, spec) }
+                Modifier.fillMaxWidth(), icon = Icons.Rounded.CloudDownload, enabled = idle && chipWhy == null) { Jobs.downloadModel(ctx, spec) }
             Spacer(Modifier.height(4.dp))
             Text("כדאי Wi-Fi. הורדה שנקטעה ממשיכה מאותה נקודה, וכל קובץ נבדק אחרי ההורדה. אפשר לצאת מהאפליקציה בזמן ההורדה.",
                 color = C.Faint, fontSize = 11.sp)
             DownloadHints((spec.totalBytes - disk).coerceAtLeast(0))
         }
-        // Neodragon: a pack address (once access is granted) or a folder on the phone.
+        // Neodragon: a converted pack already on the phone (a folder with manifest.json) can be imported.
         if (spec.id == Packs.NEODRAGON && state !is Packs.State.Ready) {
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(url, { url = it }, Modifier.fillMaxWidth(), singleLine = true,
-                textStyle = androidx.compose.material3.LocalTextStyle.current.copy(
-                    textDirection = androidx.compose.ui.text.style.TextDirection.Ltr),
-                label = { Text("כתובת התיקייה של החבילה", color = C.Faint) },
-                placeholder = { Text("https://…/neodragon-sm8750/", color = C.Faint) },
-                colors = fieldColors(), shape = RoundedCornerShape(16.dp))
             Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PrimaryButton("הורדה", Modifier.weight(1f), icon = Icons.Rounded.CloudDownload, enabled = idle && url.isNotBlank()) {
-                    Prefs.savePackUrl(url); Jobs.download(ctx, url.trim())
-                }
-                SoftButton("מתיקייה", Modifier.weight(1f), icon = Icons.Rounded.FolderOpen, enabled = idle) { importer.launch(null) }
-            }
+            SoftButton("ייבוא חבילה מתיקייה בטלפון", Modifier.fillMaxWidth(), icon = Icons.Rounded.FolderOpen, enabled = idle) { importer.launch(null) }
         }
         if (disk > 0) {
             Spacer(Modifier.height(10.dp))

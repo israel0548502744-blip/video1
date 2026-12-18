@@ -44,7 +44,10 @@ import com.vidzy.app.JobKind
 import com.vidzy.app.Jobs
 import com.vidzy.app.Nav
 import com.vidzy.app.Tab
+import com.vidzy.app.engine.Backend
 import com.vidzy.app.engine.Neodragon
+import com.vidzy.app.engine.QnnNative
+import com.vidzy.app.log.Device
 import com.vidzy.app.engine.Packs
 import com.vidzy.app.engine.Quality
 import com.vidzy.app.engine.Models
@@ -65,6 +68,10 @@ fun CreateScreen() {
     val preset = spec.presets.firstOrNull { it.id == presetId } ?: spec.presets.firstOrNull()
     val packTick = Packs.tick.intValue
     val ready = remember(packTick, Jobs.active, modelId) { Packs.state(ctx, spec.id) is Packs.State.Ready }
+    // Neodragon runs only on the Snapdragon 8 Elite's NPU: say so instead of failing after the tap.
+    val npuWhy = remember(modelId) {
+        if (spec.backend == Backend.NPU) QnnNative.unsupportedChip(Device.chip(), android.os.Build.SOC_MODEL) else null
+    }
 
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) image = runCatching {
@@ -156,13 +163,14 @@ fun CreateScreen() {
                 Text("אותו תיאור ואותו מספר נותנים אותו סרטון. מספר אחר נותן גרסה אחרת.", color = C.Faint, fontSize = 11.sp)
             }
             PrimaryButton("יצירה", Modifier.fillMaxWidth(), icon = Icons.Rounded.AutoAwesome,
-                enabled = ready && prompt.isNotBlank() && running == null) {
+                enabled = ready && npuWhy == null && prompt.isNotBlank() && running == null) {
                 val seed = seedText.toLongOrNull() ?: 42L
                 if (isWan && preset != null) Jobs.generateWan(ctx, spec, prompt.trim(), seed, preset)
                 else Jobs.generate(ctx, prompt.trim(), seed, quality, image)
             }
             // Say why the button is grey, instead of leaving it silently disabled.
             when {
+                npuWhy != null -> Text(npuWhy, color = C.Sub, fontSize = 12.sp)
                 running != null -> Text("רצה עכשיו משימה אחרת: ${running.kind.he}. אפשר ליצור כשהיא תסתיים.", color = C.Sub, fontSize = 12.sp)
                 !ready -> Text("קודם צריך להוריד את המודל, במסך המודלים.", color = C.Sub, fontSize = 12.sp)
                 prompt.isBlank() -> Text("צריך קודם לכתוב מה יקרה בסרטון.", color = C.Sub, fontSize = 12.sp)

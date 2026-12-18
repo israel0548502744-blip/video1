@@ -1,7 +1,7 @@
 // The generation flow is ported from neodragon-demo's Video.kt and FirstFrame.kt
 // (https://github.com/AbrahamPaulJ/neodragon-demo), Copyright (c) 2026, the neodragon-demo
 // contributors, The Clear BSD License (BSD-3-Clause-Clear); full text in docs/THIRD_PARTY.md.
-// Changes: runs through ONNX Runtime + QNN (GraphCache) instead of a JNI QNN runner; every step is
+// Changes: runs through ONNX Runtime + QNN (GraphCache) or the in-process runner (QnnDirectCache); every step is
 // a timed stage in the run report; heat checks between units; frames stream into the MP4 encoder.
 package com.vidzy.app.engine
 
@@ -50,7 +50,9 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
             "mmdit" to "יצירת התנועה (MMDiT)", "decode" to "פענוח והגדלה", "save" to "שמירת MP4")
     }
 
-    val cache = GraphCache(packDir, manifest)
+    /** A converted pack (graphs in the manifest) runs through ONNX Runtime; Abraham's raw
+     *  `<graph>_v79.bin` files (no graphs in the manifest) run through the in-process QNN runner. */
+    val cache: NpuGraphs = if (manifest.graphs.isNotEmpty()) GraphCache(packDir, manifest) else QnnDirectCache(ctx, packDir)
     private val vs get() = VideoStructure.cfg
 
     data class Progress(val step: String, val fraction: Float, val detail: String)
@@ -319,7 +321,7 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
             val (s, o) = if (ti == 0) sf to sh else vsf to vsh
             for (i in 0 until un.plane) un.d[base + i] = un.d[base + i] / s + o
         }
-        val spec = cache.get("vaedecsn", run).spec
+        val spec = cache.spec("vaedecsn", run)
         var states = spec.inputs.filter { it.name.startsWith("state_") }.associate { it.name to FloatArray(it.count) }
         // 7 latent frames x 8 = 56 emitted; the first 7 are causal warm-up padding -> 49 frames.
         val trim = 7

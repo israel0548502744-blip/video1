@@ -166,10 +166,24 @@ class NpuGraph(val spec: GraphSpec, private val session: OrtSession) : AutoClose
 }
 
 /**
+ * The NPU graphs a pipeline runs, by name. Two kinds: [GraphCache] (a converted pack, ONNX Runtime
+ * with EPContext wrappers) and [QnnDirectCache] (raw QNN context binaries, run in-process).
+ */
+interface NpuGraphs : AutoCloseable {
+    fun has(name: String): Boolean
+    /** The graph's inputs and outputs (loads it if needed). */
+    fun spec(name: String, run: Run?): GraphSpec
+    /** Runs [name]; outputs by tensor name, in the graph's order. */
+    fun run(name: String, inputs: Map<String, FloatArray>, run: Run?): Map<String, FloatArray>
+    /** Closes [name] unless memory is plentiful and [keepIfRoom] is set. */
+    fun release(name: String, keepIfRoom: Boolean = false)
+}
+
+/**
  * Opens a pack's graphs on demand and keeps them open while memory allows, so the autoregressive
  * loop doesn't reload a 1.5 GB part on every call. Every load is timed into the run's report.
  */
-class GraphCache(private val packDir: File, private val manifest: Manifest) : AutoCloseable {
+class GraphCache(private val packDir: File, private val manifest: Manifest) : NpuGraphs {
     companion object {
         /** RAM that must stay free after a load (below this Android may kill the app). */
         const val MIN_FREE_MB = 1300L
@@ -180,7 +194,8 @@ class GraphCache(private val packDir: File, private val manifest: Manifest) : Au
     private val open = LinkedHashMap<String, NpuGraph>()
     val loads = HashMap<String, Int>()
 
-    fun has(name: String) = manifest.graphs.containsKey(name)
+    override fun has(name: String) = manifest.graphs.containsKey(name)
+    override fun spec(name: String, run: Run?) = get(name, run).spec
     fun isOpen(name: String) = open.containsKey(name)
 
     @Synchronized
@@ -211,7 +226,7 @@ class GraphCache(private val packDir: File, private val manifest: Manifest) : Au
     }
 
     /** Runs [name] and logs the call (TRACE level: shown in test mode). */
-    fun run(name: String, inputs: Map<String, FloatArray>, run: Run?): Map<String, FloatArray> {
+    override fun run(name: String, inputs: Map<String, FloatArray>, run: Run?): Map<String, FloatArray> {
         val g = get(name, run)
         val t0 = System.nanoTime()
         val out = g.run(inputs)
@@ -223,7 +238,7 @@ class GraphCache(private val packDir: File, private val manifest: Manifest) : Au
 
     /** Closes [name] unless memory is plentiful and [keepIfRoom] is set. */
     @Synchronized
-    fun release(name: String, keepIfRoom: Boolean = false) {
+    override fun release(name: String, keepIfRoom: Boolean) {
         if (keepIfRoom && Mem.availMb() > KEEP_FREE_MB) return
         open.remove(name)?.let { it.close(); L.d("npu", "closed $name") }
     }

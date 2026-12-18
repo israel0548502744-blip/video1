@@ -1,5 +1,7 @@
 package com.vidzy.app
 
+import com.vidzy.app.engine.VideoLibrary
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
@@ -189,6 +191,7 @@ object Jobs {
             }
         }
         lastRun = rec
+        res?.let { VideoLibrary.writeMeta(it.video, req.prompt, "neodragon") }
         // Keep the checkpoint when heat stopped the run (it can go on later); drop it otherwise.
         if (rec.status != Status.THERMAL) Checkpoint.clear(ctx)
         loadPending(ctx)
@@ -214,6 +217,7 @@ object Jobs {
             }
         }
         lastRun = rec
+        res?.let { VideoLibrary.writeMeta(it.video, prompt, spec.id) }
         afterFailure(rec)
         if (res != null) lastVideo = res
         else message = when (rec.status) {
@@ -277,12 +281,12 @@ object Jobs {
                         BenchTarget.NEODRAGON -> engineFor(ctx).generate(GenRequest(BENCH_PROMPT, BENCH_SEED, quality, null, checkpoint = false), run,
                             videoFile(ctx, run.id), cancelCheck()) { p ->
                             update(JobState(JobKind.BENCHMARK, p.step, p.fraction, p.detail, i, count))
-                        }.also { lastVideo = it }
+                        }.also { lastVideo = it; VideoLibrary.writeMeta(it.video, BENCH_PROMPT, run.model, bench = true) }
                         BenchTarget.WAN21 -> {
                             val preset = Models.WAN21.presets.first { it.id == (if (quality == Quality.DRAFT) "draft" else "normal") }
                             wanFor(ctx, Models.WAN21).generate(WanRequest(BENCH_PROMPT, BENCH_SEED, preset), run, videoFile(ctx, run.id), cancelCheck()) { p ->
                                 update(JobState(JobKind.BENCHMARK, p.step, p.fraction, p.detail, i, count, model = Models.WAN21.id))
-                            }.also { lastVideo = it }
+                            }.also { lastVideo = it; VideoLibrary.writeMeta(it.video, BENCH_PROMPT, run.model, bench = true) }
                         }
                     }
                 }

@@ -1,0 +1,121 @@
+package com.vidzy.app.ui
+
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.vidzy.app.Jobs
+import com.vidzy.app.Nav
+import com.vidzy.app.Tab
+import com.vidzy.app.engine.VideoLibrary
+import com.vidzy.app.log.Runs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Every video the app made (files/videos): play, save to the gallery, share, delete. */
+@Composable
+fun VideosScreen() {
+    val ctx = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    val items by produceState<List<VideoLibrary.Item>?>(null, tick, Runs.tick.intValue, Jobs.active == null) {
+        value = withContext(Dispatchers.IO) { VideoLibrary.list(ctx, Runs.all()) }
+    }
+    var confirm by remember { mutableStateOf<VideoLibrary.Item?>(null) }
+
+    Column(Modifier.fillMaxSize()) {
+        TopBar("הסרטונים שלי")
+        val list = items
+        when {
+            list == null -> {}
+            list.isEmpty() -> Column(Modifier.padding(16.dp)) {
+                Section {
+                    Text("עדיין אין סרטונים", color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(6.dp))
+                    Text("כל סרטון שתיצור יופיע כאן, וגם סרטונים שנוצרו במדידה.", color = C.Sub, fontSize = 13.sp)
+                    Spacer(Modifier.height(12.dp))
+                    PrimaryButton("ליצירת סרטון") { Nav.go(Tab.CREATE) }
+                }
+            }
+            else -> LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                item {
+                    val bytes = list.sumOf { it.bytes }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Chip("${list.size} סרטונים")
+                        Chip(Fmt.bytes(bytes))
+                    }
+                }
+                items(list, key = { it.file.path }) { v -> VideoCard(v) { confirm = v } }
+            }
+        }
+    }
+
+    confirm?.let { v ->
+        AlertDialog(
+            onDismissRequest = { confirm = null },
+            title = { Text("למחוק את הסרטון?") },
+            text = { Text("הוא יימחק מהאפליקציה. עותק ששמרת בגלריה נשאר שם.") },
+            confirmButton = { TextButton({ confirm = null; VideoLibrary.delete(v.file); tick++ }) { Text("מחיקה", color = C.Text) } },
+            dismissButton = { TextButton({ confirm = null }) { Text("ביטול", color = C.Sub) } },
+            containerColor = C.CardHigh, titleContentColor = C.Text, textContentColor = C.Sub,
+        )
+    }
+}
+
+@Composable
+private fun VideoCard(v: VideoLibrary.Item, onDelete: () -> Unit) {
+    val ctx = LocalContext.current
+    val duration by produceState<Long?>(null, v.file.path) { value = withContext(Dispatchers.IO) { VideoLibrary.durationMs(v.file) } }
+    Section {
+        Row(Modifier.fillMaxWidth().pressable { openVideo(ctx, v.file) }, verticalAlignment = Alignment.CenterVertically) {
+            Thumb(v.file, 84.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(v.prompt ?: if (v.bench) "סרטון מדידה" else "סרטון בלי תיאור",
+                    color = if (v.prompt != null) C.Text else C.Sub, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(4.dp))
+                Text(Fmt.date(v.created), color = C.Sub, fontSize = 12.sp)
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            v.model?.let { Chip(modelName(it)) }
+            duration?.let { Chip(Fmt.ltr("%.1f".format(it / 1000.0)) + " שנ׳") }
+            Chip(Fmt.bytes(v.bytes))
+            if (v.bench) Chip("מדידה")
+        }
+        RowDivider()
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            Action(Icons.Rounded.PlayArrow, "ניגון") { openVideo(ctx, v.file) }
+            Action(Icons.Rounded.Download, "לגלריה") { saveToGallery(ctx, v.file) }
+            Action(Icons.Rounded.Share, "שיתוף") { shareVideo(ctx, v.file) }
+            Action(Icons.Rounded.Delete, "מחיקה") { onDelete() }
+        }
+    }
+}
+
+@Composable
+private fun Action(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        CircleIcon(icon, label, size = 40.dp, onClick = onClick)
+        Text(label, color = C.Sub, fontSize = 11.sp)
+    }
+}

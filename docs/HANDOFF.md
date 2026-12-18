@@ -105,6 +105,23 @@ State before this: nothing had run on a phone.
   INT16 too. If QNN EP rejects the type mismatch against the binary's UFIXED_16, the fix is in
   `Codec.javaType` + `make_pack.onnx_type` (try UINT16 if the Java API offers it).
 
+## Planned for later (user asked to keep these, 2026-12-18)
+
+- **~5x faster Wan on the CPU:** a distilled Wan (few steps, no CFG, so one model pass per step
+  instead of two). The user wants this, but only after the app works end to end.
+- GPU (OpenCL Adreno in sd.cpp) only after the CPU path is confirmed on the phone.
+- NPU accuracy: the fp16 chain check showed error building up across blocks (blocks0 chain SNR
+  29 dB). Needs a look before the NPU path goes into the app.
+- Thread count: cpu-speed agent set cores-2 (6 on the S25). Benchmark 6 vs 8 on the phone.
+- Spectrum step cache is on the Wan 2.1 draft preset; remove it if draft quality looks worse.
+
+## Videos tab
+
+Every video is `files/videos/<run id>.mp4`, with `<run id>.json` (prompt, model, bench) written
+after a successful run (`engine/VideoLibrary.kt`). Videos from before apk-6 have no .json; the
+list falls back to the run record (the prompt there is often only a hash, so it shows
+"סרטון בלי תיאור").
+
 ## The pack
 
 Neodragon graphs come from the community port AbrahamPaulJ/neodragon-demo (Clear BSD), which runs

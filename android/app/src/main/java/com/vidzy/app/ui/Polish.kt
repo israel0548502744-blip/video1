@@ -150,7 +150,7 @@ fun VideoShelf(skip: File?) {
             onDismissRequest = { confirm = null },
             title = { Text("למחוק את הסרטון?") },
             text = { Text("הוא יימחק מהאפליקציה. עותק ששמרת בגלריה נשאר שם.") },
-            confirmButton = { TextButton({ confirm = null; f.delete(); L.i("ui", "video ${f.name} deleted by user"); tick++ }) { Text("מחיקה", color = C.Text) } },
+            confirmButton = { TextButton({ confirm = null; com.vidzy.app.engine.VideoLibrary.delete(f); tick++ }) { Text("מחיקה", color = C.Text) } },
             dismissButton = { TextButton({ confirm = null }) { Text("ביטול", color = C.Sub) } },
             containerColor = C.CardHigh, titleContentColor = C.Text, textContentColor = C.Sub,
         )
@@ -158,7 +158,7 @@ fun VideoShelf(skip: File?) {
 }
 
 @Composable
-private fun Thumb(f: File) {
+fun Thumb(f: File, size: androidx.compose.ui.unit.Dp = 56.dp) {
     val bmp by produceState<Bitmap?>(null, f.path) {
         value = withContext(Dispatchers.IO) {
             runCatching {
@@ -166,7 +166,7 @@ private fun Thumb(f: File) {
             }.getOrNull()
         }
     }
-    Box(Modifier.size(56.dp).clip(RoundedCornerShape(12.dp)).background(C.veil(0x14)), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(12.dp)).background(C.veil(0x14)), contentAlignment = Alignment.Center) {
         val b = bmp
         if (b != null) Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Icon(Icons.Rounded.Movie, null, tint = C.Faint, modifier = Modifier.size(24.dp))

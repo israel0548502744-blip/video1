@@ -15,6 +15,7 @@ import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Movie
+import androidx.compose.material.icons.rounded.VideoLibrary
 import androidx.compose.material.icons.rounded.Speed
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -36,7 +37,7 @@ import com.vidzy.app.Nav
 import com.vidzy.app.Tab
 
 private val tabIcons: Map<Tab, ImageVector> = mapOf(
-    Tab.CREATE to Icons.Rounded.Movie, Tab.MODELS to Icons.Rounded.Memory,
+    Tab.CREATE to Icons.Rounded.Movie, Tab.VIDEOS to Icons.Rounded.VideoLibrary, Tab.MODELS to Icons.Rounded.Memory,
     Tab.BENCH to Icons.Rounded.Speed, Tab.REPORTS to Icons.Rounded.BugReport,
 )
 
@@ -52,6 +53,7 @@ fun AppRoot() {
                 AnimatedContent(Nav.tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab") { t ->
                     when (t) {
                         Tab.CREATE -> CreateScreen()
+                        Tab.VIDEOS -> VideosScreen()
                         Tab.MODELS -> ModelsScreen()
                         Tab.BENCH -> BenchScreen()
                         Tab.REPORTS -> ReportsScreen()

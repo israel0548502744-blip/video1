@@ -115,6 +115,21 @@ class ScreenshotTest {
             }
         }
     }
+    @Test fun videos() {
+        val dir = com.vidzy.app.engine.VideoLibrary.dir(ctx).apply { deleteRecursively(); mkdirs() }
+        fun v(id: String, prompt: String?, model: String, bench: Boolean = false) {
+            val f = java.io.File(dir, "$id.mp4").apply { writeBytes(ByteArray(1_400_000)) }
+            if (prompt != null) com.vidzy.app.engine.VideoLibrary.writeMeta(f, prompt, model, bench)
+        }
+        v("r1218-0910", "חתול כתום ישן על אדן חלון בשמש של בוקר, מצלמה מתקרבת לאט", "wan21_1_3b")
+        v("r1217-2200", "a red fox running through fresh snow at golden hour", "wan21_1_3b", bench = true)
+        v("r1216-1500", null, "neodragon")
+        Nav.tab = Tab.VIDEOS; shot("07-videos")
+    }
+    @Test fun videosEmpty() {
+        com.vidzy.app.engine.VideoLibrary.dir(ctx).deleteRecursively()
+        Nav.tab = Tab.VIDEOS; shot("07b-videos-empty")
+    }
     @Test fun models() { Nav.tab = Tab.MODELS; shot("03-models") }
     @Test fun modelsMessage() {
         Nav.tab = Tab.MODELS; Jobs.message = Jobs.stoppedMessage(JobKind.DOWNLOAD, "בוטל בלחיצה על ביטול"); shot("03c-models-message")

@@ -109,6 +109,8 @@ State before this: nothing had run on a phone.
 
 - **~5x faster Wan on the CPU:** a distilled Wan (few steps, no CFG, so one model pass per step
   instead of two). The user wants this, but only after the app works end to end.
+  Candidate chosen and code prepared (2026-12-18): rCM Wan 2.1 1.3B, see docs/DISTILLED_WAN.md.
+  Weights not converted or run yet.
 - GPU (OpenCL Adreno in sd.cpp) only after the CPU path is confirmed on the phone.
 - NPU accuracy: the fp16 chain check showed error building up across blocks (blocks0 chain SNR
   29 dB). Needs a look before the NPU path goes into the app.

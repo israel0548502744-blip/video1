@@ -70,7 +70,7 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
         val p = req.preset
         val threads = threadsFor(Runtime.getRuntime().availableProcessors(), p.threads)
         val h = run.stage("הכנת המנוע") { context(p.fullVae, threads) }
-        L.i("wan", "generate ${p.width}x${p.height}, ${p.frames} frames, ${p.steps} steps, cfg ${p.cfg}, seed ${req.seed}, " +
+        L.i("wan", "generate ${p.width}x${p.height}, ${p.frames} frames, ${p.steps} steps, ${p.method}, cfg ${p.cfg}, seed ${req.seed}, " +
             "$threads threads, extras '${p.extras}'", run.id)
 
         var step = "load"
@@ -120,7 +120,7 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
         }
         val t0 = System.currentTimeMillis()
         val frames = SdNative.generate(h, req.prompt, NEGATIVE, p.width, p.height, p.frames, p.steps, p.cfg, p.flowShift,
-            req.seed, "euler", p.extras, listener)
+            req.seed, p.method, p.extras, listener)
         if (frames == null) {
             val err = SdNative.lastError()
             closeStep(false, err)

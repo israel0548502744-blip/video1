@@ -7,6 +7,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <vector>
 #include "stable-diffusion.h"
 
 #define TAG "vidzy-sd"
@@ -73,7 +74,8 @@ struct Handle {
     sd_ctx_t* ctx = nullptr;
 };
 
-// Extra engine options as "key=t:value;key=t:value", t = b (bool), i (int), f (float), s (string).
+// Extra engine options as "key=t:value;key=t:value", t = b (bool), i (int), f (float), s (string),
+// F (comma-separated floats, e.g. "sample.sigmas=F:0.98,0.6,0" for a distilled model's schedule).
 // Lets the Kotlin side tune stable-diffusion.cpp (cache mode, attention, ...) without a JNI change.
 static sd_status_t apply_extras(sd_opt_t* o, const std::string& extras) {
     size_t pos = 0;
@@ -96,6 +98,21 @@ static sd_status_t apply_extras(sd_opt_t* o, const std::string& extras) {
                 case 'i': s = sd_opt_set_int(o, key.c_str(), std::stoll(val)); break;
                 case 'f': s = sd_opt_set_float(o, key.c_str(), std::stod(val)); break;
                 case 's': s = sd_opt_set_string(o, key.c_str(), val.c_str()); break;
+                case 'F': {
+                    std::vector<float> list;
+                    size_t p = 0;
+                    while (p <= val.size()) {
+                        size_t c = val.find(',', p);
+                        if (c == std::string::npos) c = val.size();
+                        size_t used = 0;
+                        std::string num = val.substr(p, c - p);
+                        list.push_back(std::stof(num, &used));
+                        if (used != num.size()) throw std::invalid_argument(num);
+                        p = c + 1;
+                    }
+                    s = sd_opt_set_floats(o, key.c_str(), list.data(), list.size());
+                    break;
+                }
                 default: t_error = "bad engine option type: " + item; return SD_STATUS_INVALID_ARGUMENT;
             }
         } catch (const std::exception&) {

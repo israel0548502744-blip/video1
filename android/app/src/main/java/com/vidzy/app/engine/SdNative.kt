@@ -19,7 +19,8 @@ object SdNative {
     }
 
     /**
-     * [extras]: more engine options as "key=t:value;..." (t = b bool, i int, f float, s string),
+     * [extras]: more engine options as "key=t:value;..." (t = b bool, i int, f float, s string,
+     * F comma-separated floats),
      * passed to stable-diffusion.cpp as they are, e.g. "conditioning_cache_size=i:4".
      */
     @JvmStatic external fun create(diffusion: String, t5: String, vae: String?, tae: String?, threads: Int, runOnce: Boolean,

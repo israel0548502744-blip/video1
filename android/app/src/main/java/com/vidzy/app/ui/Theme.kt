@@ -31,6 +31,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -109,7 +116,8 @@ object C {
     /** Main text, and the "accent": in black and white the strongest tone is the accent. */
     val Text get() = pick(0xFFFFFFFF, 0xFF000000)
     val Sub get() = pick(0xFFB5B5B5, 0xFF4D4D4D)
-    val Faint get() = pick(0xFF6E6E6E, 0xFF999999)
+    /** Hint text. At least 4.5:1 against the background, for small text (WCAG AA). */
+    val Faint get() = pick(0xFF808080, 0xFF707070)
     /** Ink on the primary (inverted) button. */
     val OnPrimary get() = pick(0xFF000000, 0xFFFFFFFF)
 
@@ -249,8 +257,12 @@ fun TopBar(title: String, onBack: (() -> Unit)? = null, actions: @Composable Row
 
 @Composable
 fun CircleIcon(icon: ImageVector, label: String, size: Dp = 42.dp, tint: Color = C.Text, onClick: () -> Unit) {
-    Box(Modifier.size(size).glass(CircleShape).pressable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Icon(icon, label, tint = tint, modifier = Modifier.size(size * 0.5f))
+    // The touch area is at least 48dp even when the circle is drawn smaller.
+    Box(Modifier.minimumInteractiveComponentSize().pressable(onClick = onClick).semantics { role = Role.Button },
+        contentAlignment = Alignment.Center) {
+        Box(Modifier.size(size).glass(CircleShape), contentAlignment = Alignment.Center) {
+            Icon(icon, label, tint = tint, modifier = Modifier.size(size * 0.5f))
+        }
     }
 }
 
@@ -335,7 +347,7 @@ fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, onSelect:
             Box(
                 Modifier.weight(1f).height(40.dp).clip(CircleShape)
                     .then(if (sel) Modifier.background(C.Text) else Modifier)
-                    .clickable { onSelect(o) },
+                    .selectable(sel, role = Role.Tab) { onSelect(o) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(label(o), color = textColor, fontSize = 13.sp,
@@ -348,13 +360,14 @@ fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, onSelect:
 
 @Composable
 fun ToggleRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    // The whole row toggles (a bigger target, and TalkBack reads the title with the switch).
+    Row(Modifier.toggleable(checked, role = Role.Switch, onValueChange = onChange), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, color = C.Text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             if (subtitle != null) Text(subtitle, color = C.Sub, fontSize = 12.sp)
         }
         Switch(
-            checked = checked, onCheckedChange = onChange,
+            checked = checked, onCheckedChange = null,
             colors = SwitchDefaults.colors(checkedTrackColor = C.Text, checkedThumbColor = C.Bg,
                 checkedBorderColor = C.Text, uncheckedTrackColor = C.veil(0x22),
                 uncheckedThumbColor = C.Sub, uncheckedBorderColor = C.Stroke),
@@ -448,6 +461,7 @@ fun <T> ChoiceChips(options: List<T>, selected: T, label: (T) -> String, onSelec
                     .background(if (on) SolidColor(C.Text) else SolidColor(C.veil(0x14)))
                     .border(1.dp, if (on) SolidColor(C.Text) else C.GlassEdge, CircleShape)
                     .pressable { onSelect(o) }
+                    .semantics { this.selected = on; role = Role.RadioButton }
                     .padding(horizontal = 14.dp, vertical = 9.dp))
         }
     }

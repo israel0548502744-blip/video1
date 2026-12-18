@@ -84,6 +84,9 @@ private fun RunsPane(runs: List<RunRec>) {
             Spacer(Modifier.height(10.dp))
             SoftButton("העתקת כל הדוחות כטקסט אחד", Modifier.fillMaxWidth(), icon = Icons.Rounded.ContentCopy) { copyAll(ctx) }
         }
+        if (list.isEmpty()) Section {
+            Text("עוד אין ריצות. אחרי יצירה או מדידה הן יופיעו כאן.", color = C.Sub, fontSize = 13.sp)
+        }
         if (list.isNotEmpty()) Section {
             list.take(200).forEachIndexed { i, r ->
                 if (i > 0) RowDivider()
@@ -108,7 +111,7 @@ private fun RunDetail(r: RunRec, onBack: () -> Unit) {
     Screen("ריצה ${r.id}", onBack = onBack) {
         Section {
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Chip(r.status.he, strong = r.status != Status.OK); Chip(r.model); Chip(Fmt.ms(r.totalMs))
+                Chip(r.status.he, strong = r.status != Status.OK); Chip(modelName(r.model)); Chip(Fmt.ms(r.totalMs))
             }
             Spacer(Modifier.height(8.dp))
             InfoRow("התחלה", Fmt.date(r.start))
@@ -220,7 +223,7 @@ private fun copied(cut: Boolean) {
 private fun copyLater(ctx: android.content.Context, label: String, build: () -> String) {
     kotlinx.coroutines.CoroutineScope(Dispatchers.Main).launch {
         runCatching { copied(ReportText.copy(ctx, label, withContext(Dispatchers.IO) { build() })) }
-            .onFailure { L.e("ui", "copy failed", it); Jobs.message = "ההעתקה נכשלה: ${it.message}" }
+            .onFailure { L.e("ui", "copy failed", it); Jobs.message = "ההעתקה נכשלה. " + Txt.whyFailed(it) }
     }
 }
 

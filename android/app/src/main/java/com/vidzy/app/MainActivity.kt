@@ -28,8 +28,15 @@ object Nav {
 
 class MainActivity : ComponentActivity() {
     /** Leaving the app stops a benchmark (a generation keeps going in the background). */
+    override fun onStart() {
+        super.onStart()
+        WorkService.appVisible = true
+        WorkService.clearDone(this)
+    }
+
     override fun onStop() {
         super.onStop()
+        WorkService.appVisible = false
         if (Jobs.active?.kind == JobKind.BENCHMARK && !isChangingConfigurations) {
             L.i("bench", "app left: stopping the benchmark"); Jobs.cancel("יצאת מהאפליקציה באמצע מדידה")
         }

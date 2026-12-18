@@ -2,6 +2,7 @@ package com.vidzy.app.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material3.Text
@@ -57,18 +58,18 @@ fun BenchScreen() {
             Section(Modifier.enter(1), title = "מה למדוד") {
                 Segmented(BenchTarget.entries, target, { it.he }) { target = it }
                 Spacer(Modifier.height(6.dp))
-                Text(target.detail, color = C.Sub, fontSize = 12.sp)
+                Text(Txt.bidi(target.detail), color = C.Sub, fontSize = 12.sp)
                 if (target != BenchTarget.CANARY) {
                     Spacer(Modifier.height(10.dp))
                     Segmented(Quality.entries, quality, { it.he }) { quality = it }
                     Spacer(Modifier.height(4.dp))
                     if (target == BenchTarget.WAN21) com.vidzy.app.engine.Models.WAN21.presets
                         .firstOrNull { it.id == if (quality == Quality.DRAFT) "draft" else "normal" }
-                        ?.let { Text(it.detail, color = C.Sub, fontSize = 12.sp); Spacer(Modifier.height(4.dp)) }
-                    Text("פרומפט קבוע: \"${Jobs.BENCH_PROMPT}\" · seed ${Jobs.BENCH_SEED}", color = C.Faint, fontSize = 11.sp)
+                        ?.let { Text(Txt.bidi(it.detail), color = C.Sub, fontSize = 12.sp); Spacer(Modifier.height(4.dp)) }
+                    Text("תיאור קבוע בכל ריצה: " + Fmt.ltr("\"${Jobs.BENCH_PROMPT}\", seed ${Jobs.BENCH_SEED}"), color = C.Faint, fontSize = 11.sp)
                     if (!packReady) {
                         Spacer(Modifier.height(8.dp))
-                        NavRow(Icons.Rounded.PlayArrow, "המודל לא מותקן", "אפשר למדוד כבר עכשיו את בדיקת ה-NPU") { Nav.go(Tab.MODELS) }
+                        NavRow(Icons.Rounded.Download, "המודל עוד לא מותקן", "הורדה במסך המודלים. את בדיקת ה-NPU אפשר למדוד כבר עכשיו.") { Nav.go(Tab.MODELS) }
                     }
                 }
                 Spacer(Modifier.height(12.dp))
@@ -86,6 +87,11 @@ fun BenchScreen() {
                 enabled = busy == null && packReady) {
                 Jobs.benchmark(ctx, target, count, quality, cooldown)
             }
+            Text(when {
+                busy != null -> "רצה עכשיו משימה אחרת: ${busy.kind.he}. אפשר למדוד כשהיא תסתיים."
+                !packReady -> "קודם צריך להוריד את המודל, במסך המודלים."
+                else -> "המסך יישאר דלוק עד סוף המדידה. יציאה מהאפליקציה או נגיעה במסך עוצרות אותה."
+            }, color = C.Faint, fontSize = 11.sp)
         }
 
         val model = when (target) { BenchTarget.CANARY -> "canary"; BenchTarget.NEODRAGON -> "neodragon"; BenchTarget.WAN21 -> com.vidzy.app.engine.Models.WAN21.id }
@@ -184,7 +190,7 @@ fun RunLine(r: RunRec, onClick: () -> Unit) {
                 if (r.params["cold"] == true) Chip("קרה")
                 r.params["series_index"]?.let { Text("#$it", color = C.Faint, fontSize = 11.sp) }
             }
-            Text("${r.model} · חום ${Fmt.range(r.thermalStart, r.thermalEnd)} · סוללה ${Fmt.range(r.batteryStart, r.batteryEnd, "%")} · ${Fmt.mb(r.peakRss)}",
+            Text("${modelName(r.model)} · חום ${Fmt.range(r.thermalStart, r.thermalEnd)} · סוללה ${Fmt.range(r.batteryStart, r.batteryEnd, "%")} · ${Fmt.mb(r.peakRss)}",
                 color = C.Sub, fontSize = 11.sp, maxLines = 1)
             if (r.status != Status.OK && r.error != null) Text(r.error, color = C.Sub, fontSize = 11.sp, maxLines = 2)
         }

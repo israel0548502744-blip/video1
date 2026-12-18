@@ -23,6 +23,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -57,6 +61,7 @@ fun AppRoot() {
             BottomBar()
         }
         if (Jobs.active?.kind == JobKind.BENCHMARK) BenchStopOverlay()
+        KeepScreenOn(Jobs.active?.kind == JobKind.BENCHMARK || Jobs.active?.kind == JobKind.GENERATE)
     }
 }
 
@@ -95,7 +100,8 @@ private fun BottomBar() {
             val on = t == Nav.tab
             Column(Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
                 .background(if (on) C.Text else C.veil(0))
-                .pressable { Nav.go(t) },
+                .pressable { Nav.go(t) }
+                .semantics { role = Role.Tab; selected = on },
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                 Icon(tabIcons.getValue(t), null, tint = if (on) C.OnPrimary else C.Sub, modifier = Modifier.size(22.dp))
                 Text(t.he, color = if (on) C.OnPrimary else C.Sub, fontSize = 11.sp,
@@ -119,6 +125,7 @@ fun JobCard(modifier: Modifier = Modifier) {
                 if (s.count > 1) Text("ריצה ${s.index + 1} מתוך ${s.count}", color = C.Sub, fontSize = 12.sp)
                 Text(s.detail.ifBlank { s.step }, color = C.Text, fontSize = 14.sp, maxLines = 2)
                 ElapsedText(s.startedAt)
+                if (s.kind == JobKind.DOWNLOAD || s.kind == JobKind.IMPORT) EtaText(s)
             }
         }
         Spacer(Modifier.height(10.dp))

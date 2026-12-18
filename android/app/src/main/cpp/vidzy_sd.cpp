@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstring>
 #include <mutex>
+#include <stdexcept>
 #include <string>
 #include "stable-diffusion.h"
 
@@ -72,6 +73,40 @@ struct Handle {
     sd_ctx_t* ctx = nullptr;
 };
 
+// Extra engine options as "key=t:value;key=t:value", t = b (bool), i (int), f (float), s (string).
+// Lets the Kotlin side tune stable-diffusion.cpp (cache mode, attention, ...) without a JNI change.
+static sd_status_t apply_extras(sd_opt_t* o, const std::string& extras) {
+    size_t pos = 0;
+    while (pos < extras.size()) {
+        size_t end = extras.find(';', pos);
+        if (end == std::string::npos) end = extras.size();
+        std::string item = extras.substr(pos, end - pos);
+        pos = end + 1;
+        if (item.empty()) continue;
+        size_t eq = item.find('=');
+        if (eq == std::string::npos || eq + 2 >= item.size() || item[eq + 2] != ':') {
+            t_error = "bad engine option: " + item;
+            return SD_STATUS_INVALID_ARGUMENT;
+        }
+        std::string key = item.substr(0, eq), val = item.substr(eq + 3);
+        sd_status_t s;
+        try {  // stoll/stod throw on a bad number; an exception must not cross into Java
+            switch (item[eq + 1]) {
+                case 'b': s = sd_opt_set_bool(o, key.c_str(), val == "1" || val == "true"); break;
+                case 'i': s = sd_opt_set_int(o, key.c_str(), std::stoll(val)); break;
+                case 'f': s = sd_opt_set_float(o, key.c_str(), std::stod(val)); break;
+                case 's': s = sd_opt_set_string(o, key.c_str(), val.c_str()); break;
+                default: t_error = "bad engine option type: " + item; return SD_STATUS_INVALID_ARGUMENT;
+            }
+        } catch (const std::exception&) {
+            t_error = "bad engine option value: " + item;
+            return SD_STATUS_INVALID_ARGUMENT;
+        }
+        if (s != SD_STATUS_OK) { set_error(key.c_str(), s); return s; }
+    }
+    return SD_STATUS_OK;
+}
+
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_vidzy_app_engine_SdNative_lastError(JNIEnv* env, jclass) {
     return env->NewStringUTF(t_error.c_str());
@@ -80,9 +115,10 @@ Java_com_vidzy_app_engine_SdNative_lastError(JNIEnv* env, jclass) {
 // paths: diffusion model, t5xxl, vae (may be empty), tae (may be empty)
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_vidzy_app_engine_SdNative_create(JNIEnv* env, jclass, jstring jdiff, jstring jt5, jstring jvae, jstring jtae,
-                                          jint threads, jboolean runOnce, jboolean mmap) {
+                                          jint threads, jboolean runOnce, jboolean mmap, jstring jextras) {
     t_error.clear();
     std::string diff = str(env, jdiff), t5 = str(env, jt5), vae = str(env, jvae), tae = str(env, jtae);
+    std::string extras = str(env, jextras);
     sd_ctx_opt_t* o = sd_ctx_opt_create();
     if (!o) { t_error = "out of memory creating options"; return 0; }
     sd_status_t st = SD_STATUS_OK;
@@ -97,6 +133,7 @@ Java_com_vidzy_app_engine_SdNative_create(JNIEnv* env, jclass, jstring jdiff, js
     if (threads > 0) chk(sd_opt_set_int(o, "n_threads", threads), "n_threads");
     chk(sd_opt_set_bool(o, "run_once", runOnce), "run_once");
     chk(sd_opt_set_bool(o, "enable_mmap", mmap), "enable_mmap");
+    if (st == SD_STATUS_OK) st = apply_extras(o, extras);
     sd_ctx_t* ctx = nullptr;
     if (st == SD_STATUS_OK) {
         sd_status_t s = sd_ctx_create(o, &ctx);
@@ -148,11 +185,13 @@ static void progress_cb(const sd_generation_progress_t* p, void* data) {
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_vidzy_app_engine_SdNative_generate(JNIEnv* env, jclass, jlong ptr, jstring jprompt, jstring jneg,
                                             jint width, jint height, jint frames, jint steps, jfloat cfg,
-                                            jfloat flowShift, jlong seed, jstring jmethod, jobject listener) {
+                                            jfloat flowShift, jlong seed, jstring jmethod, jstring jextras,
+                                            jobject listener) {
     t_error.clear();
     auto* h = reinterpret_cast<Handle*>(ptr);
     if (!h || !h->ctx) { t_error = "no context"; return nullptr; }
     std::string prompt = str(env, jprompt), neg = str(env, jneg), method = str(env, jmethod);
+    std::string extras = str(env, jextras);
 
     ProgressSink sink{nullptr, nullptr};
     if (listener) {
@@ -177,6 +216,7 @@ Java_com_vidzy_app_engine_SdNative_generate(JNIEnv* env, jclass, jlong ptr, jstr
         chk(sd_opt_set_float(o, "sample.guidance.txt_cfg", cfg), "sample.guidance.txt_cfg");
         chk(sd_opt_set_float(o, "sample.flow_shift", flowShift), "sample.flow_shift");
         chk(sd_opt_set_string(o, "sample.method", method.empty() ? "euler" : method.c_str()), "sample.method");
+        if (st == SD_STATUS_OK) st = apply_extras(o, extras);
     } else t_error = "out of memory creating options";
 
     sd_result_t* result = nullptr;

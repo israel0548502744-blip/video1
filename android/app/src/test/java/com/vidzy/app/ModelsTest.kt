@@ -3,6 +3,7 @@ package com.vidzy.app
 import com.vidzy.app.engine.Availability
 import com.vidzy.app.engine.Manifest
 import com.vidzy.app.engine.Models
+import com.vidzy.app.engine.WanEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,6 +31,29 @@ class ModelsTest {
             assertEquals("${m.id} ${p.id} height", 0, p.height % mult)
             assertEquals("${m.id} ${p.id} frames 4n+1", 1, p.frames % 4)
         }
+    }
+
+    @Test fun wanPresetEngineOptionsAreWellFormed() {
+        // Same format the native side parses: "key=t:value;..." with t in b, i, f, s.
+        val item = Regex("[a-z_.]+=[bifs]:[^;]+")
+        for (m in listOf(Models.WAN21, Models.WAN22_5B)) for (p in m.presets) {
+            for (part in p.extras.split(';').filter { it.isNotEmpty() })
+                assertTrue("${m.id} ${p.id} '$part'", item.matches(part))
+            assertTrue("${m.id} ${p.id} threads", p.threads >= 0)
+        }
+        for (part in WanEngine.CONTEXT_EXTRAS.split(';').filter { it.isNotEmpty() })
+            assertTrue("context '$part'", item.matches(part))
+    }
+
+    @Test fun wanThreadsLeaveCoresFree() {
+        assertEquals(6, WanEngine.threadsFor(8))   // Galaxy S25: 2 prime + 6 performance cores
+        assertEquals(6, WanEngine.threadsFor(12))
+        assertEquals(4, WanEngine.threadsFor(6))
+        assertEquals(2, WanEngine.threadsFor(4))
+        assertEquals(2, WanEngine.threadsFor(2))
+        assertEquals(1, WanEngine.threadsFor(1))
+        assertEquals(8, WanEngine.threadsFor(8, preset = 8))
+        assertEquals(8, WanEngine.threadsFor(8, preset = 16))
     }
 
     @Test fun builtInManifestParses() {

@@ -18,9 +18,12 @@ data class RemoteFile(val name: String, val url: String, val size: Long, val sha
 /**
  * A generation preset for a Wan model on the CPU. The times in [detail] are what was measured on a
  * 4-core x86 server (docs/HANDOFF.md); the phone is not measured yet.
+ * [threads]: CPU worker threads, 0 = automatic ([WanEngine.threadsFor]).
+ * [extras]: generation options for stable-diffusion.cpp ("key=t:value;..."), e.g. a step cache.
  */
 data class WanPreset(val id: String, val he: String, val detail: String, val width: Int, val height: Int,
-                     val frames: Int, val steps: Int, val cfg: Float, val flowShift: Float, val fullVae: Boolean)
+                     val frames: Int, val steps: Int, val cfg: Float, val flowShift: Float, val fullVae: Boolean,
+                     val threads: Int = 0, val extras: String = "")
 
 data class ModelSpec(
     val id: String,
@@ -85,7 +88,11 @@ object Models {
                 22_642_902, "04766eac0221b5390b985ae3fdcca652cbb4b1e8b82b28ea7ff89dfad1b1a93f"),
         ),
         presets = listOf(
-            WanPreset("draft", "טיוטה", "256×256, 17 פריימים (שנייה), 10 צעדים, מפענח מהיר", 256, 256, 17, 10, 6f, 3f, false),
+            // Spectrum step cache: predicts some late steps instead of running the model (about 3 of
+            // 10 here, about 29% less sampling time in a CPU test). Draft only until a real run on the
+            // phone shows the video quality holds.
+            WanPreset("draft", "טיוטה", "256×256, 17 פריימים (שנייה), 10 צעדים, מפענח מהיר", 256, 256, 17, 10, 6f, 3f, false,
+                extras = "cache.mode=s:spectrum"),
             WanPreset("normal", "רגיל", "416×240, 17 פריימים (שנייה), 20 צעדים, מפענח מלא", 416, 240, 17, 20, 6f, 3f, true),
         ),
     )

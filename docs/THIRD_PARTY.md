@@ -109,6 +109,24 @@ public release.
 
 Before any public release, copy each license page into docs/legal-evidence/.
 
+## FastWan 2.2 TI2V 5B on the NPU (downloaded by the app, not in the APK)
+
+Pack: latentdivergence/fastwan22-ti2v-5b-i2v-npu-8elite-49f on Hugging Face, pinned to commit
+2f7ca459320ba4a694377ff446a56902d7ff9d4a (35 files, 12,709,466,478 bytes, SHA-256 of each file in
+engine/Models.kt). Its NOTICE file lists (to be confirmed with evidence before any release):
+
+| part | source | license |
+|---|---|---|
+| DiT (dit/p0, c0..c9: QNN HTP context binaries, w8a16, QAIRT 2.51) | FastWan2.2-TI2V-5B (FastVideo / Hao AI Lab), based on Wan2.2-TI2V-5B (Wan-AI / Alibaba) | Apache-2.0 |
+| text encoder (text/: int8 ONNX chunks, int8 embedding, vocabulary) | google/umt5-xxl | Apache-2.0 |
+| tiny autoencoder (tae/tae_enc.onnx, tae_dec.onnx) | madebyollin/taehv (taew2_2) | MIT, Copyright (c) 2025 Ollin Boer Bohan |
+| conversion (static ONNX export, AI Hub compile, int8 text chunks, ONNX taew2_2) | Latent Divergence, 2026 | Apache-2.0 (per the pack's LICENSE) |
+
+The app's own code for it (engine/FastWanEngine.kt, FastWanMath.kt, FastWanBind.kt, UmT5Tokenizer.kt)
+is written from the model card, diffusers' Wan code and the T5 paper's bucket formula; no code was
+copied from the pack. Apache-2.0 asks to keep the NOTICE text: show it in the app's about/licenses
+screen before release, and copy LICENSE, LICENSE-taehv and NOTICE into docs/legal-evidence/.
+
 ## Rubik font (app/src/main/res/font/rubik.ttf)
 
 Copyright 2015 The Rubik Project Authors. SIL Open Font License 1.1 (https://openfontlicense.org).

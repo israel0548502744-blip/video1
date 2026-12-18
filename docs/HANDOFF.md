@@ -62,6 +62,42 @@ at 480×832 (token grid 26×15) compiles but fails at run time (QNN error 1003),
 (one block 155.6 ms; 2-block chunks ~300 ms). Missing for the app: umT5 + VAE on the phone, a runner
 for the parts, public hosting for the parts.
 
+## FastWan 2.2 TI2V 5B on the NPU (in the app, NOT run on a phone yet)
+
+Model "FastWan 2.2 TI2V 5B (NPU)" (id fastwan22_ti2v_5b_npu): image to video only, 480×480, 49 frames,
+24 fps, 3 DMD steps (timesteps 1000, 757, 522). Pack from latentdivergence (see THIRD_PARTY.md), 12.7 GB,
+downloaded like the other packs (resume + SHA-256); file names have folders (dit/c0/model.bin), so
+Pack.kt now allows folders inside a pack (no "..", no leading "/") and keeps .ok_ markers flat.
+
+How a clip is made (engine/FastWanEngine.kt):
+1. Text on the CPU: UmT5Tokenizer reads text/umt5_vocab.bin (layout guessed: text lines or one of
+   several binary layouts; it says which in the log), int8 embedding rows × per-row scale, then the
+   4 int8 ONNX chunks with T5 relative-position buckets. Padded to 512 × 4096.
+2. Image on the CPU: centre square crop to 480×480, taew2_2 encoder, latent frame 0 = the picture.
+3. DiT on the NPU: 11 QNN parts (p0, c0..c9) per step, loaded one or two at a time (MRU, keeps
+   GraphCache.MIN_FREE_MB free). Inputs are matched to earlier outputs by FastWanBind.plan (same
+   name, then same name without _out/_in, then values the app makes: latent, timestep (0 for the
+   first frame's tokens), text, rope cos/sin, then a single same-size output). DMD: x0 = xt − σ·v,
+   then re-noise with the next σ; frame 0 is put back to the picture each step.
+4. Decode on the CPU with taew2_2's decoder, last 49 frames, MP4 at 24 fps.
+Heat checks between parts, cancel between parts, every long step in Run.stage.
+
+What the app guesses and the build session should confirm with `convert/fastwan_inspect.py`
+(reads the ONNX wrappers, writes fastwan_report.json + fastwan_spec.json; copy the spec into the
+pack folder on the phone to override the guesses):
+- tensor names, shapes and dtypes of all parts; how the 11 parts chain;
+- if any DiT input is uint16: ONNX Runtime for Java has no uint16 tensor type, so the app stops
+  with a Hebrew message. Fix: a wrapper ONNX that takes int32/float and casts on the CPU before the
+  EPContext node, or re-export with float/int16 I/O;
+- quant scale/offset of quantized I/O (qnn-context-binary-utility JSON, see the script's header);
+- whether the latent needs per-channel mean/std between taew2_2 and the DiT ("latent_mean",
+  "latent_std" in the spec; the app uses none by default);
+- whether the text chunks take a fixed 512 length (the app pads with zeros, no mask).
+
+Tests: FastWanTest (17 tests: rope, T5 buckets, patches, timesteps, DMD math, binding rules,
+tokenizer layouts, the model entry and pack names). Run locally with kotlinc 2.1 at language 2.0
+against android-all 15 + onnxruntime-android 1.29.0 classes; not yet through Gradle/Robolectric.
+
 ## The other two models
 
 - Wan 2.2 TI2V 5B: stable-diffusion.cpp supports it. Files: Wan2.2-TI2V-5B-Q4_K_M.gguf (QuantStack,

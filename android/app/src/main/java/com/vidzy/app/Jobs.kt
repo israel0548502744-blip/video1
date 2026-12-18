@@ -227,6 +227,37 @@ object Jobs {
         }
     }
 
+    /**
+     * FastWan 2.2 TI2V 5B on the NPU: image to video only (480×480, 49 frames, 3 steps). The
+     * engine is made for each run and closed after it: its DiT parts take ~7 GB.
+     */
+    fun generateFastWan(ctx: Context, prompt: String, seed: Long, image: Bitmap) = launch(ctx, JobKind.GENERATE) {
+        val spec = com.vidzy.app.engine.Models.FASTWAN
+        val params = mapOf("prompt" to Prefs.promptForLog(prompt), "seed" to seed, "size" to "480x480",
+            "frames" to 49, "steps" to 3, "mode" to "image")
+        val (rec, res) = Runs.track("generate", spec.id, params) { run ->
+            withContext(Dispatchers.Default) {
+                closeAll()  // the other engines' graphs and native contexts are not needed meanwhile
+                if (Packs.state(ctx, spec.id) !is Packs.State.Ready) throw IllegalStateException("המודל ${spec.title} לא מותקן. אפשר להוריד אותו במסך המודלים")
+                com.vidzy.app.engine.FastWanEngine(Packs.dir(ctx, spec.id)).use { e ->
+                    e.generate(prompt, seed, image, run, videoFile(ctx, run.id), cancelCheck()) { p ->
+                        update(JobState(JobKind.GENERATE, p.step, p.fraction, p.detail, model = spec.id))
+                    }
+                }
+            }
+        }
+        lastRun = rec
+        res?.let { VideoLibrary.writeMeta(it.video, prompt, spec.id) }
+        afterFailure(rec)
+        if (res != null) lastVideo = res
+        else message = when (rec.status) {
+            Status.THERMAL -> rec.error?.substringAfter(": ") ?: rec.status.he
+            Status.CANCELLED -> "היצירה בוטלה"
+            // The engine's own Hebrew message says what to do (no NPU, missing file, ...).
+            else -> rec.error?.substringAfter(": ")?.takeIf { it.any { c -> c in '\u0590'..'\u05FF' } } ?: friendly(rec)
+        }
+    }
+
     /** Out of memory: close every loaded graph so the app stays alive, and say so plainly. */
     private fun afterFailure(rec: RunRec) {
         if (rec.error?.startsWith("OutOfMemoryError") == true) {

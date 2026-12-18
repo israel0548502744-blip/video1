@@ -116,6 +116,61 @@ object Models {
         fps = 24,
     )
 
+    /** Latent Divergence's FastWan pack, pinned to one commit so the hashes never move. */
+    private const val FASTWAN_REPO = "$HF/latentdivergence/fastwan22-ti2v-5b-i2v-npu-8elite-49f/resolve/2f7ca459320ba4a694377ff446a56902d7ff9d4a"
+    private fun fw(name: String, size: Long, sha: String) = RemoteFile(name, "$FASTWAN_REPO/$name", size, sha)
+
+    /**
+     * FastWan 2.2 TI2V 5B, image to video on the NPU (FastWanEngine). Sizes and SHA-256 from the
+     * Hugging Face tree API at commit 2f7ca459 (2026-12-18); the build session checked all files
+     * against the repo's SHA256SUMS.
+     */
+    val FASTWAN = ModelSpec(
+        id = "fastwan22_ti2v_5b_npu", title = "FastWan 2.2 TI2V 5B (NPU)", short = "FastWan",
+        subtitle = "Latent Divergence · FastVideo · מתמונה לסרטון · NPU",
+        backend = Backend.NPU, availability = Availability.DOWNLOAD,
+        status = "מתמונה לסרטון בלבד: 480×480, 49 פריימים (שתי שניות), 3 צעדים, על ה-NPU של Snapdragon 8 Elite. ניסיוני: עוד לא הורץ על הטלפון.",
+        license = "Apache-2.0 (מודל, מקודד טקסט); MIT (המפענח הקטן taew2_2)",
+        files = listOf(
+            fw("dit/p0/model.onnx", 507, "33fb52f645ca30e7b3b8f947965a6fa3382580d24859fa9641f7da8d9357c6a5"),
+            fw("dit/p0/model.bin", 89_612_288, "3d8fb1a5eef1fae49bcb129cf04c49cb133eefd5b42e961d3cba01257b910d7b"),
+            fw("dit/c0/model.onnx", 450, "df4e6f9d950edaae4616c4cf27f3fcb10746c3f48a41414b5de617cd38b61a08"),
+            fw("dit/c0/model.bin", 624_394_240, "e2e269945959767023bc521150ab1d4bd004c9cf24b7db0e010c88b8b7b1a238"),
+            fw("dit/c1/model.onnx", 450, "f7e526adec1f51562c91fa9317a3dcffb08a2122aced9ae281038c038b9b4e2e"),
+            fw("dit/c1/model.bin", 630_685_696, "40227c4b79af925e6f438f3b23f5a12f5936708c4a033841d936b44aa0ff01a6"),
+            fw("dit/c2/model.onnx", 450, "f7e526adec1f51562c91fa9317a3dcffb08a2122aced9ae281038c038b9b4e2e"),
+            fw("dit/c2/model.bin", 630_710_272, "78dd28dba1a9bcea7cdd08a411d41ea1c84a3162e1d7c8473fe7b98c85e44db6"),
+            fw("dit/c3/model.onnx", 450, "f7e526adec1f51562c91fa9317a3dcffb08a2122aced9ae281038c038b9b4e2e"),
+            fw("dit/c3/model.bin", 630_628_352, "433771b4364047c5cefc7a84d6613f1f346b1859c81800f83ba930e810c0f67d"),
+            fw("dit/c4/model.onnx", 450, "f7e526adec1f51562c91fa9317a3dcffb08a2122aced9ae281038c038b9b4e2e"),
+            fw("dit/c4/model.bin", 630_697_984, "1a80157c7139ea1ee66c895002cd96168759680e0aea5f15fbfbda5c6f919439"),
+            fw("dit/c5/model.onnx", 450, "f7e526adec1f51562c91fa9317a3dcffb08a2122aced9ae281038c038b9b4e2e"),
+            fw("dit/c5/model.bin", 630_677_504, "2ecc187b1cb8d0ff27ed1c03da26cdeae35cfc062f56fbd9a8affa4b533d3846"),
+            fw("dit/c6/model.onnx", 450, "f7e526adec1f51562c91fa9317a3dcffb08a2122aced9ae281038c038b9b4e2e"),
+            fw("dit/c6/model.bin", 637_247_488, "fbe0116da4a74e6b9c3aee33f619f687f96c1eb8e29924ff387b724343b29336"),
+            fw("dit/c7/model.onnx", 450, "f7e526adec1f51562c91fa9317a3dcffb08a2122aced9ae281038c038b9b4e2e"),
+            fw("dit/c7/model.bin", 630_755_328, "f8bd2f78ef1028d0c70105a55684d2e8a5d18de38d9836dabf8496866e538f84"),
+            fw("dit/c8/model.onnx", 450, "f7e526adec1f51562c91fa9317a3dcffb08a2122aced9ae281038c038b9b4e2e"),
+            fw("dit/c8/model.bin", 630_710_272, "b71d1183fb57dfe6639dab8294d0638fbf3ca2e0b0d472eb6a5837c2fcdabb99"),
+            fw("dit/c9/model.onnx", 508, "be86153cd7e2e544bb0b8a81968611fea7e1a055727ce935d865318e0d0497a1"),
+            fw("dit/c9/model.bin", 632_115_200, "29b2354aad1b8227e1137d82afbf56b52590f0ae643bc356f690eb95f53155b2"),
+            fw("tae/tae_enc.onnx", 6_064_321, "28a5cedf21d3137bd775e03e65aee0fa031ef7cb32feba0c0dd7edefd0a6a4f6"),
+            fw("tae/tae_dec.onnx", 39_737_195, "62ccbc89a0a2c12ec29876e5108e39dfcbab86e796fde41dc589505b98c6a447"),
+            fw("text/embed_q8.bin", 1_050_148_864, "9f7974c34de498243977db2b30f47d9bc3b8feb1c24c8229d1017ce3f09bd5d0"),
+            fw("text/embed_scale.bin", 1_025_536, "9db1946f83488bc9d30a206f153d1a948fe3ce304aa4c9b43b24a794bd78ddbe"),
+            fw("text/umt5_vocab.bin", 3_785_133, "496770c7a423b6518fc2e5292c3750496faaafb78a0c262b91b0ae553baf48ef"),
+            fw("text/umt5_te_c0.onnx", 34_973, "f4882145ca2e269cf41e73400132e7bb9ed89ceaf15cafc9e3aa298ded442ef9"),
+            fw("text/umt5_te_c0.onnx.data", 1_302_577_152, "d7bedc275d527b766c2999ae758ac89c5278ca15319e35fb9aaa46811a1f5e85"),
+            fw("text/umt5_te_c1.onnx", 35_025, "8877f699158f0425cc58926acfedf1ce096b0102ae656ee01dfe078bc3281bd2"),
+            fw("text/umt5_te_c1.onnx.data", 1_302_577_152, "115180f5ef78683da1c160395f098f203e28e5bde36bc0ef7eb2149da8b857e5"),
+            fw("text/umt5_te_c2.onnx", 35_169, "61809861c6df02014ce9a4bf2db28813a890e46b6e0b85b808f7a2e0e10d67cf"),
+            fw("text/umt5_te_c2.onnx.data", 1_302_577_152, "15cad94caa6de48defee8972fb61afe55150348f0e3b1f970c8f7ff4be4f648a"),
+            fw("text/umt5_te_c3.onnx", 35_581, "559e67bb45da1c03e84549065b832a55ed2d9bcdb5f56aa31a72247ec6dba38d"),
+            fw("text/umt5_te_c3.onnx.data", 1_302_593_536, "24e27394a8b0f634404cc21a56cdece1b46911191fcc7303ce2b705a5d998f62"),
+        ),
+        fps = 24,
+    )
+
     val MOBILEWAN = ModelSpec(
         id = "mobilewan", title = "MobileWan",
         subtitle = "Qualcomm AI Research · Wan 2.2 5B מוקטן לטלפון",
@@ -124,8 +179,8 @@ object Models {
         license = "BSD-3-Clause-Clear (קוד); כרטיס המודל: מחקר בלבד",
     )
 
-    val all = listOf(WAN21, WAN22_5B, NEODRAGON, MOBILEWAN)
+    val all = listOf(WAN21, WAN22_5B, NEODRAGON, FASTWAN, MOBILEWAN)
     /** Models the create screen offers. */
-    val creatable = listOf(WAN21, WAN22_5B, NEODRAGON)
+    val creatable = listOf(WAN21, WAN22_5B, NEODRAGON, FASTWAN)
     fun byId(id: String) = all.firstOrNull { it.id == id }
 }

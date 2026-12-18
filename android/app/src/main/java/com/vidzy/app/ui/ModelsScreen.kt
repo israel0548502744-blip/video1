@@ -47,8 +47,10 @@ fun ModelsScreen() {
         Section(Modifier.enter(Models.all.size), title = "אחסון והתקן") {
             // Files shared between models are hard links: count each once.
             val disk = remember(tick, busy) {
-                Models.all.flatMap { m -> Packs.dir(ctx, m.id).listFiles()?.filter { it.isFile }.orEmpty() }
-                    .distinctBy { it.name to it.length() }.sumOf { it.length() }
+                // Folders too (FastWan keeps its parts in dit/, text/, tae/); a file is keyed by its
+                // path inside the pack, so dit/c2/model.bin and dit/c8/model.bin both count.
+                Models.all.flatMap { m -> val d = Packs.dir(ctx, m.id); d.walkBottomUp().filter { it.isFile }.map { it.relativeTo(d).path to it.length() }.toList() }
+                    .distinct().sumOf { it.second }
             }
             InfoRow("בשימוש על ידי המודלים", Fmt.bytes(disk))
             InfoRow("פנוי בטלפון", Fmt.bytes(ctx.filesDir.usableSpace))

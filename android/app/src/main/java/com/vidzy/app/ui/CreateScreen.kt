@@ -47,6 +47,7 @@ import com.vidzy.app.Tab
 import com.vidzy.app.engine.Neodragon
 import com.vidzy.app.engine.Packs
 import com.vidzy.app.engine.Quality
+import com.vidzy.app.engine.FastWanEngine
 import com.vidzy.app.engine.Models
 import com.vidzy.app.engine.WanEngine
 import com.vidzy.app.log.L
@@ -62,6 +63,8 @@ fun CreateScreen() {
     var presetId by rememberSaveable { mutableStateOf("draft") }
     val spec = Models.byId(modelId) ?: Models.WAN21
     val isWan = spec.presets.isNotEmpty()
+    /** FastWan on the NPU: image to video only, one fixed size. */
+    val isFastWan = spec.id == Models.FASTWAN.id
     val preset = spec.presets.firstOrNull { it.id == presetId } ?: spec.presets.firstOrNull()
     val packTick = Packs.tick.intValue
     val ready = remember(packTick, Jobs.active, modelId) { Packs.state(ctx, spec.id) is Packs.State.Ready }
@@ -85,8 +88,11 @@ fun CreateScreen() {
         Section(Modifier.enter(1), title = "מודל") {
             Segmented(Models.creatable, spec, { it.short }) { modelId = it.id; presetId = it.presets.firstOrNull()?.id ?: "draft" }
             Spacer(Modifier.height(6.dp))
-            Text(if (isWan) "רץ על המעבד הראשי של הטלפון. סרטון קצר לוקח כמה דקות או יותר."
-                 else "רץ על ה-NPU של הטלפון: 49 פריימים, 2 שניות.", color = C.Sub, fontSize = 12.sp)
+            Text(when {
+                isFastWan -> "רץ על ה-NPU של Snapdragon 8 Elite. מתמונה לסרטון בלבד: 480×480, 49 פריימים (2 שניות), 3 צעדים."
+                isWan -> "רץ על המעבד הראשי של הטלפון. סרטון קצר לוקח כמה דקות או יותר."
+                else -> "רץ על ה-NPU של הטלפון: 49 פריימים, 2 שניות."
+            }, color = C.Sub, fontSize = 12.sp)
         }
 
         if (!ready) Section(Modifier.enter(1)) {
@@ -122,7 +128,7 @@ fun CreateScreen() {
                     color = C.Text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                 else Text("המודל מבין אנגלית בלבד. תיאור קצר וברור עובד הכי טוב: מי, מה עושה, איפה.", color = C.Faint, fontSize = 12.sp)
             }
-            Section(Modifier.enter(3), title = "איכות") {
+            if (!isFastWan) Section(Modifier.enter(3), title = "איכות") {
                 if (isWan && preset != null) {
                     Segmented(spec.presets, preset, { it.he }) { presetId = it.id }
                     Spacer(Modifier.height(6.dp))
@@ -133,7 +139,11 @@ fun CreateScreen() {
                     Text(Txt.bidi(quality.detail), color = C.Sub, fontSize = 12.sp)
                 }
             }
-            if (!isWan) Section(Modifier.enter(4), title = "תמונת פתיחה (לא חובה)") {
+            if (!isWan) Section(Modifier.enter(4), title = if (isFastWan) "תמונה (חובה)" else "תמונת פתיחה (לא חובה)") {
+                if (isFastWan) {
+                    Text("המודל הזה הופך תמונה לסרטון בלבד. התמונה תיחתך לריבוע מהמרכז.", color = C.Sub, fontSize = 12.sp)
+                    Spacer(Modifier.height(8.dp))
+                }
                 val img = image
                 if (img == null) SoftButton("בחירת תמונה", Modifier.fillMaxWidth(), icon = Icons.Rounded.Image) {
                     pick.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
@@ -156,9 +166,11 @@ fun CreateScreen() {
                 Text("אותו תיאור ואותו מספר נותנים אותו סרטון. מספר אחר נותן גרסה אחרת.", color = C.Faint, fontSize = 11.sp)
             }
             PrimaryButton("יצירה", Modifier.fillMaxWidth(), icon = Icons.Rounded.AutoAwesome,
-                enabled = ready && prompt.isNotBlank() && running == null) {
+                enabled = ready && prompt.isNotBlank() && running == null && (!isFastWan || image != null)) {
                 val seed = seedText.toLongOrNull() ?: 42L
-                if (isWan && preset != null) Jobs.generateWan(ctx, spec, prompt.trim(), seed, preset)
+                val img = image
+                if (isFastWan && img != null) Jobs.generateFastWan(ctx, prompt.trim(), seed, img)
+                else if (isWan && preset != null) Jobs.generateWan(ctx, spec, prompt.trim(), seed, preset)
                 else Jobs.generate(ctx, prompt.trim(), seed, quality, image)
             }
             // Say why the button is grey, instead of leaving it silently disabled.
@@ -166,6 +178,7 @@ fun CreateScreen() {
                 running != null -> Text("רצה עכשיו משימה אחרת: ${running.kind.he}. אפשר ליצור כשהיא תסתיים.", color = C.Sub, fontSize = 12.sp)
                 !ready -> Text("קודם צריך להוריד את המודל, במסך המודלים.", color = C.Sub, fontSize = 12.sp)
                 prompt.isBlank() -> Text("צריך קודם לכתוב מה יקרה בסרטון.", color = C.Sub, fontSize = 12.sp)
+                isFastWan && image == null -> Text("צריך לבחור תמונה: המודל הזה הופך תמונה לסרטון.", color = C.Sub, fontSize = 12.sp)
             }
         }
 
@@ -205,7 +218,11 @@ private fun GenerateProgress() {
             }
         }
         Spacer(Modifier.height(12.dp))
-        val steps = if (s.model == Packs.NEODRAGON) Neodragon.STEPS else WanEngine.STEPS
+        val steps = when (s.model) {
+            Packs.NEODRAGON -> Neodragon.STEPS
+            Models.FASTWAN.id -> FastWanEngine.STEPS
+            else -> WanEngine.STEPS
+        }
         val idx = steps.indexOfFirst { it.first == s.step }
         steps.forEachIndexed { i, (_, label) ->
             StepRow(label, when { idx < 0 -> StepState.PENDING; i < idx -> StepState.DONE; i == idx -> StepState.ACTIVE; else -> StepState.PENDING },

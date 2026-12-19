@@ -113,6 +113,16 @@ The ggml authors. The sources are fetched by native/fetch_sdcpp.sh and are not i
 the full MIT text ships with them (LICENSE, ggml/LICENSE) and must be shown in the app before a
 public release.
 
+## OpenCL headers (build only, for the experimental GPU option)
+
+KhronosGroup/OpenCL-Headers at 2e30669d48718fd460f085b4b35b160dad51ce9d (v2025.06.13), fetched
+by `native/fetch_sdcpp.sh` into `app/src/main/cpp/third_party/opencl-headers`, Apache License 2.0
+(https://github.com/KhronosGroup/OpenCL-Headers/blob/main/LICENSE). Only used to compile; nothing
+from it is shipped except what the compiler takes from the headers. The OpenCL driver itself
+is the phone's own (`libOpenCL.so`), opened at run time only when the GPU option is on.
+ggml's OpenCL backend (`ggml/src/ggml-opencl`, MIT, part of ggml above) is compiled in with its
+kernels embedded.
+
 ## Wan model files (downloaded by the app, not in the APK)
 
 | file | source | license (per the Hugging Face / GitHub page, to be confirmed with evidence) |

@@ -1,4 +1,5 @@
-// JNI bridge to stable-diffusion.cpp (MIT): Wan video generation on the phone's CPU.
+// JNI bridge to stable-diffusion.cpp (MIT): Wan video generation on the phone's CPU, and, as an
+// experimental option, on the Adreno GPU through ggml's OpenCL backend.
 // Kotlin side: com.vidzy.app.engine.SdNative.
 #include <jni.h>
 #include <android/log.h>
@@ -9,6 +10,14 @@
 #include <string>
 #include <vector>
 #include "stable-diffusion.h"
+
+#ifndef VIDZY_OPENCL
+#define VIDZY_OPENCL 0
+#endif
+#if VIDZY_OPENCL
+extern "C" void vidzy_opencl_set_allowed(bool allowed);
+extern "C" void vidzy_opencl_status(char* buf, size_t size);
+#endif
 
 #define TAG "vidzy-sd"
 
@@ -122,6 +131,53 @@ static sd_status_t apply_extras(sd_opt_t* o, const std::string& extras) {
         if (s != SD_STATUS_OK) { set_error(key.c_str(), s); return s; }
     }
     return SD_STATUS_OK;
+}
+
+// Driver and device names are outside text: keep them plain ASCII so NewStringUTF accepts them.
+static jstring ascii(JNIEnv* env, const char* text) {
+    std::string s(text ? text : "");
+    for (char& c : s) if ((unsigned char) c >= 0x80 || (c < 0x20 && c != '\n' && c != '\t')) c = '?';
+    return env->NewStringUTF(s.c_str());
+}
+
+// The GPU (OpenCL) is used only if this was called with true before the engine first lists its
+// devices (the first create()). ggml lists the devices once per process, so a change takes effect
+// after the app restarts.
+extern "C" JNIEXPORT void JNICALL
+Java_com_vidzy_app_engine_SdNative_setGpuAllowed(JNIEnv*, jclass, jboolean allowed) {
+#if VIDZY_OPENCL
+    vidzy_opencl_set_allowed(allowed);
+#else
+    (void) allowed;
+#endif
+}
+
+// True when this build has the OpenCL backend in it.
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_vidzy_app_engine_SdNative_hasGpuBackend(JNIEnv*, jclass) {
+    return VIDZY_OPENCL ? JNI_TRUE : JNI_FALSE;
+}
+
+// How the OpenCL driver was found (or why not), for the reports.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_vidzy_app_engine_SdNative_gpuStatus(JNIEnv* env, jclass) {
+#if VIDZY_OPENCL
+    char buf[1024];
+    vidzy_opencl_status(buf, sizeof(buf));
+    return ascii(env, buf);
+#else
+    return env->NewStringUTF("not in this build");
+#endif
+}
+
+// The engine's devices, one "name<TAB>description" per line (e.g. "CPU" and "GPUOpenCL").
+// Listing them makes ggml look for devices, so call setGpuAllowed first.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_vidzy_app_engine_SdNative_devices(JNIEnv* env, jclass) {
+    size_t need = sd_list_devices(nullptr, 0);
+    std::vector<char> buf(need + 1, 0);
+    sd_list_devices(buf.data(), buf.size());
+    return ascii(env, buf.data());
 }
 
 extern "C" JNIEXPORT jstring JNICALL

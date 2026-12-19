@@ -22,6 +22,8 @@
 
         <!-- Lets QNN reach the Hexagon NPU (cDSP) driver on Snapdragon devices. -->
         <uses-native-library android:name="libcdsprpc.so" android:required="false" />
+        <!-- Experimental GPU option: the phone's OpenCL driver, opened only when that option is on. -->
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
 
         <activity
             android:name=".MainActivity"

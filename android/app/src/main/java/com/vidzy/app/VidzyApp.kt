@@ -2,6 +2,7 @@ package com.vidzy.app
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import com.vidzy.app.engine.Gpu
 import com.vidzy.app.log.Crashes
 import com.vidzy.app.log.Device
 import com.vidzy.app.log.L
@@ -22,6 +23,7 @@ class VidzyApp : Application() {
         Mem.init(this)
         Sensors.init(this)
         Prefs.load(this)
+        Gpu.init(filesDir)
         Crashes.init(this)
         Runs.init(this)
         L.i("app", "start", extra = Device.info(this))

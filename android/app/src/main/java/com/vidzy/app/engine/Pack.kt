@@ -89,7 +89,19 @@ object Packs {
     val tick = mutableIntStateOf(0)
 
     fun dir(ctx: Context, id: String) = File(ctx.filesDir, "packs/$id").apply { mkdirs() }
-    fun file(ctx: Context, id: String, name: String) = File(dir(ctx, id), name)
+    fun file(ctx: Context, id: String, name: String) = File(dir(ctx, id), safeName(name))
+
+    /**
+     * A file name inside a pack may hold folders ("dit/c0/model.bin", FastWan), never ".." or a
+     * leading "/", so a manifest can't write outside its pack.
+     */
+    fun safeName(name: String): String {
+        require(name.isNotEmpty() && !name.startsWith("/") && name.split('/').none { it == ".." || it.isEmpty() }) { "שם קובץ לא תקין בחבילה: $name" }
+        return name
+    }
+
+    /** The marker that remembers a file's SHA-256 check (one flat name, also for files in folders). */
+    fun okMark(packDir: File, name: String) = File(packDir, ".ok_" + name.replace('/', '_'))
 
     fun manifest(ctx: Context, id: String): Manifest? =
         file(ctx, id, "manifest.json").takeIf { it.exists() }?.let { runCatching { Manifest.parse(it.readText()) }.getOrNull() }
@@ -150,6 +162,7 @@ object Packs {
         L.i("download", "pack $id v${m.version}: ${m.files.size} files, ${m.totalBytes shr 20} MB, ${need shr 20} MB to fetch")
         for ((i, f) in m.files.withIndex()) {
             val out = file(ctx, id, f.name)
+            out.parentFile?.mkdirs()
             if (out.length() == f.size && verified(ctx, id, f)) continue
             val others = done - Dl.counted(out.length(), f.size)
             if (shareFrom(ctx, id, f)) { done = others + f.size; continue }
@@ -196,14 +209,15 @@ object Packs {
     private fun shareFrom(ctx: Context, id: String, f: PackFile): Boolean {
         val sha = f.sha256 ?: return false
         val root = File(ctx.filesDir, "packs")
-        val src = root.listFiles()?.filter { it.isDirectory && it.name != id }?.map { File(it, f.name) }?.firstOrNull { cand ->
-            cand.length() == f.size && File(cand.parentFile, ".ok_${f.name}").let { it.exists() && it.readText() == "${f.size}:$sha" }
-        } ?: return false
+        val src = root.listFiles()?.filter { it.isDirectory && it.name != id }?.firstOrNull { d ->
+            File(d, f.name).length() == f.size && okMark(d, f.name).let { it.exists() && it.readText() == "${f.size}:$sha" }
+        }?.let { File(it, f.name) } ?: return false
         val out = file(ctx, id, f.name)
         out.delete()
+        out.parentFile?.mkdirs()
         return try {
             android.system.Os.link(src.absolutePath, out.absolutePath)
-            File(dir(ctx, id), ".ok_${f.name}").writeText("${f.size}:$sha")
+            okMark(dir(ctx, id), f.name).writeText("${f.size}:$sha")
             L.i("download", "${f.name}: linked from ${src.parentFile?.name} (no download)")
             true
         } catch (e: Exception) {
@@ -217,7 +231,7 @@ object Packs {
         val out = file(ctx, id, f.name)
         if (out.length() != f.size) return false
         if (f.sha256 == null) return true
-        val mark = File(dir(ctx, id), ".ok_${f.name}")
+        val mark = okMark(dir(ctx, id), f.name)
         if (!force && mark.exists() && mark.readText() == "${f.size}:${f.sha256}") return true
         val t0 = System.currentTimeMillis()
         val h = sha256(out)
@@ -325,7 +339,9 @@ object Packs {
             if (f !in todo) continue
             if (cancelled()) throw kotlin.coroutines.cancellation.CancellationException("הייבוא בוטל")
             val out = file(ctx, id, f.name)
-            val src = root.findFile(f.name) ?: throw IllegalStateException("חסר בתיקייה: ${f.name}")
+            out.parentFile?.mkdirs()
+            val src = f.name.split('/').fold<String, DocumentFile?>(root) { d, part -> d?.findFile(part) }
+                ?: throw IllegalStateException("חסר בתיקייה: ${f.name}")
             try {
                 open(src).use { ins ->
                     out.outputStream().use { os ->

@@ -22,6 +22,7 @@ class ModelsTest {
                 else assertTrue(f.name, Regex("[0-9a-f]{64}").matches(f.sha256))
                 assertTrue(f.name, f.url.startsWith("https://"))
             }
+            // CPU models pick a size from presets; FastWan on the NPU has one fixed size.
             if (m.backend == com.vidzy.app.engine.Backend.CPU) assertTrue(m.id, m.presets.isNotEmpty())
         }
     }

@@ -20,10 +20,11 @@ data class RemoteFile(val name: String, val url: String, val size: Long, val sha
  * 4-core x86 server (docs/HANDOFF.md); the phone is not measured yet.
  * [threads]: CPU worker threads, 0 = automatic ([WanEngine.threadsFor]).
  * [extras]: generation options for stable-diffusion.cpp ("key=t:value;..."), e.g. a step cache.
+ * [method]: the sampler. Distilled few-step models need "lcm" with their own sigmas ([FewStep]).
  */
 data class WanPreset(val id: String, val he: String, val detail: String, val width: Int, val height: Int,
                      val frames: Int, val steps: Int, val cfg: Float, val flowShift: Float, val fullVae: Boolean,
-                     val threads: Int = 0, val extras: String = "")
+                     val threads: Int = 0, val extras: String = "", val method: String = "euler")
 
 data class ModelSpec(
     val id: String,
@@ -210,6 +211,44 @@ object Models {
         fps = 24,
     )
 
+    /**
+     * Wan 2.1 T2V 1.3B distilled with rCM: 4 steps (or 2) and no CFG, so one model pass per step
+     * instead of two. The app's draft today runs ~14 passes (10 steps x 2, ~3 skipped by the step
+     * cache) and "normal" 40, so the expected sampling speed-up at the same size is ~3.5x and ~10x.
+     *
+     * Source: worstcoder/rcm-Wan, rCM_Wan2.1_T2V_1.3B_480p.pt (2.84 GB, bf16 PyTorch file; the
+     * repo is tagged Apache-2.0 and is the reproduction the NVlabs/rcm code (Apache-2.0) runs).
+     * stable-diffusion.cpp cannot read it as is: tools/rcm/convert_rcm.py turns it into Wan's own
+     * safetensors layout, then `sd-cli -M convert --type q8_0` makes the GGUF (docs/DISTILLED_WAN.md).
+     * The text encoder, VAE and tiny decoder are the ones Wan 2.1 already uses.
+     *
+     * Not downloadable until the converted file is hosted, its size and SHA-256 are filled in
+     * here, and a real run passed (CLAUDE.md). Then set availability to DOWNLOAD and add it to
+     * [creatable].
+     */
+    val WAN21_RCM = ModelSpec(
+        id = "wan21_1_3b_rcm", title = "Wan 2.1 1.3B מהיר (rCM)", short = "Wan 2.1 מהיר",
+        subtitle = "Wan 2.1 מזוקק · 4 צעדים בלי CFG · רץ על המעבד הראשי",
+        backend = Backend.CPU, availability = Availability.NEEDS_CONVERSION,
+        status = "גרסה מזוקקת של Wan 2.1: 4 צעדים במקום 20, ומעבר אחד בכל צעד במקום שניים. צפוי להיות מהיר פי 3 עד 10. צריך להמיר את המשקלות ל-GGUF ולבדוק ריצה אמיתית לפני שאפשר להוריד.",
+        license = "Apache-2.0 (משקלות rCM, Wan 2.1, מקודד טקסט, VAE); MIT (המפענח הקטן, stable-diffusion.cpp)",
+        files = emptyList(),
+        presets = listOf(
+            WanPreset("fast_draft", "טיוטה מהירה", "256×256, 17 פריימים (שנייה), 2 צעדים, מפענח מהיר", 256, 256, 17, 2, 1f, 3f, false,
+                extras = FewStep.sigmasOption(FewStep.rcmSigmas(2)), method = "lcm"),
+            WanPreset("fast", "מהיר", "416×240, 17 פריימים (שנייה), 4 צעדים, מפענח מלא", 416, 240, 17, 4, 1f, 3f, true,
+                extras = FewStep.sigmasOption(FewStep.rcmSigmas(4)), method = "lcm"),
+        ),
+    )
+
+    /**
+     * Where the rCM weights come from, for the build session that converts and hosts them.
+     * Size read from the Hugging Face file list on 2026-12-18; no SHA-256 published there.
+     */
+    const val RCM_SOURCE_URL = "$HF/worstcoder/rcm-Wan/resolve/main/rCM_Wan2.1_T2V_1.3B_480p.pt"
+    /** The name the converted file must have (WanEngine picks the file whose name starts with "Wan"). */
+    const val RCM_GGUF_NAME = "Wan2.1-T2V-1.3B-rCM-Q8_0.gguf"
+
     val MOBILEWAN = ModelSpec(
         id = "mobilewan", title = "MobileWan",
         subtitle = "Qualcomm AI Research · Wan 2.2 5B מוקטן לטלפון",
@@ -218,7 +257,7 @@ object Models {
         license = "BSD-3-Clause-Clear (קוד); כרטיס המודל: מחקר בלבד",
     )
 
-    val all = listOf(WAN21, WAN22_5B, NEODRAGON, FASTWAN, MOBILEWAN)
+    val all = listOf(WAN21, WAN22_5B, WAN21_RCM, NEODRAGON, FASTWAN, MOBILEWAN)
     /** Models the create screen offers. */
     val creatable = listOf(WAN21, WAN22_5B, NEODRAGON, FASTWAN)
     fun byId(id: String) = all.firstOrNull { it.id == id }

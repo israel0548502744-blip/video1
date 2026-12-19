@@ -1,6 +1,7 @@
 package com.vidzy.app
 
 import com.vidzy.app.engine.Availability
+import com.vidzy.app.engine.FewStep
 import com.vidzy.app.engine.Manifest
 import com.vidzy.app.engine.Models
 import com.vidzy.app.engine.WanEngine
@@ -28,7 +29,7 @@ class ModelsTest {
     }
 
     @Test fun wanPresetsFitTheModel() {
-        for (m in listOf(Models.WAN21, Models.WAN22_5B)) for (p in m.presets) {
+        for (m in listOf(Models.WAN21, Models.WAN22_5B, Models.WAN21_RCM)) for (p in m.presets) {
             // Wan 2.2 5B: 16x VAE and 2x2 patches -> multiples of 32; Wan 2.1: 8x VAE -> 16.
             val mult = if (m == Models.WAN22_5B) 32 else 16
             assertEquals("${m.id} ${p.id} width", 0, p.width % mult)
@@ -38,15 +39,48 @@ class ModelsTest {
     }
 
     @Test fun wanPresetEngineOptionsAreWellFormed() {
-        // Same format the native side parses: "key=t:value;..." with t in b, i, f, s.
-        val item = Regex("[a-z_.]+=[bifs]:[^;]+")
-        for (m in listOf(Models.WAN21, Models.WAN22_5B)) for (p in m.presets) {
+        // Same format the native side parses: "key=t:value;..." with t in b, i, f, s, or F (float list).
+        val item = Regex("[a-z_.]+=([bifs]:[^;]+|F:-?[0-9.]+(,-?[0-9.]+)*)")
+        for (m in listOf(Models.WAN21, Models.WAN22_5B, Models.WAN21_RCM)) for (p in m.presets) {
             for (part in p.extras.split(';').filter { it.isNotEmpty() })
                 assertTrue("${m.id} ${p.id} '$part'", item.matches(part))
             assertTrue("${m.id} ${p.id} threads", p.threads >= 0)
         }
         for (part in WanEngine.CONTEXT_EXTRAS.split(';').filter { it.isNotEmpty() })
             assertTrue("context '$part'", item.matches(part))
+    }
+
+    @Test fun rcmSigmasMatchTheReferenceSampler() {
+        // Values from rcm/inference/wan2pt1_t2v_rcm_infer.py: TrigFlow times [atan(80), 1.5, 1.4, 1.0, 0]
+        // mapped with sin(a) / (cos(a) + sin(a)).
+        val four = FewStep.rcmSigmas(4)
+        val want = listOf(0.98765f, 0.93378f, 0.85290f, 0.60898f, 0f)
+        assertEquals(want.size, four.size)
+        for (i in want.indices) assertEquals("sigma $i", want[i], four[i], 1e-4f)
+        assertEquals(listOf(four[0], four[1], 0f), FewStep.rcmSigmas(2))
+        assertEquals(listOf(four[0], 0f), FewStep.rcmSigmas(1))
+        assertEquals("sample.sigmas=F:0.98765,0.93378,0.85290,0.60898,0.00000", FewStep.sigmasOption(four))
+    }
+
+    @Test fun rcmSigmasRejectBadInput() {
+        for (bad in listOf(0, 5)) {
+            try { FewStep.rcmSigmas(bad); org.junit.Assert.fail("steps $bad") } catch (e: IllegalArgumentException) {}
+        }
+        try { FewStep.sigmasOption(listOf(0.5f, 0.6f, 0f)); org.junit.Assert.fail("rising") } catch (e: IllegalArgumentException) {}
+        try { FewStep.sigmasOption(listOf(0.9f, 0.1f)); org.junit.Assert.fail("no zero") } catch (e: IllegalArgumentException) {}
+    }
+
+    @Test fun distilledPresetsRunWithoutCfg() {
+        // cfg 1 makes stable-diffusion.cpp skip the negative prompt pass; the sigma count sets the steps.
+        for (p in Models.WAN21_RCM.presets) {
+            assertEquals(p.id, 1f, p.cfg)
+            assertEquals(p.id, "lcm", p.method)
+            assertTrue(p.id, !p.extras.contains("cache.mode"))  // a step cache has nothing to skip in 2-4 steps
+            val sigmas = p.extras.substringAfter("sample.sigmas=F:").split(',')
+            assertEquals(p.id, p.steps + 1, sigmas.size)
+        }
+        assertTrue(Models.WAN21_RCM !in Models.creatable)  // not before the converted file passed a real run
+        assertTrue(Models.WAN21.presets.all { it.method == "euler" })
     }
 
     @Test fun wanThreadsLeaveCoresFree() {

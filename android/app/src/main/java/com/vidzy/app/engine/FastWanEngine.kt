@@ -254,7 +254,7 @@ class FastWanEngine(private val packDir: File) : AutoCloseable {
             else FastWanMath.ncthwToNtchw(lat, FastWanMath.LAT_C, FastWanMath.LAT_T, FastWanMath.LAT_H * FastWanMath.LAT_W)
         FastWanBind.Role.LATENT_PATCHES -> FastWanMath.patchify(lat)
         FastWanBind.Role.TIMESTEP -> FastWanMath.timesteps(t, io.input().count.toInt())
-        FastWanBind.Role.TIME_SINUSOID -> FastWanMath.sinusoid(t.toFloat())
+        FastWanBind.Role.TIME_SINUSOID -> FastWanMath.sinusoidRows(t.toFloat(), io.input().count.toInt())
         FastWanBind.Role.TEXT -> ctx
         FastWanBind.Role.ROPE_COS -> rope.first
         FastWanBind.Role.ROPE_SIN -> rope.second
@@ -316,30 +316,42 @@ class FastWanEngine(private val packDir: File) : AutoCloseable {
         }
         Npu.env.createSession(File(packDir, "tae/tae_dec.onnx").absolutePath, cpuOptions()).use { s ->
             val io = ios(s.inputInfo).single()
-            // NCTHW when the graph says 48 channels on axis 1, else taehv's own NTCHW.
-            val shape = if (io.shape.size == 5 && io.shape[1] == FastWanMath.LAT_C.toLong()) longArrayOf(1, 48, 13, 30, 30)
-                else longArrayOf(1, 13, 48, 30, 30)
-            val feed = if (shape[2] == FastWanMath.LAT_C.toLong())
-                FastWanMath.ncthwToNtchw(x, FastWanMath.LAT_C, FastWanMath.LAT_T, FastWanMath.LAT_H * FastWanMath.LAT_W) else x
-            val (osh, v) = exec("tae_dec", s, listOf(io.spec(shape) to feed), ios(s.outputInfo)) { o, sh -> o.spec(sh) }.values.first()
-            require(osh.size == 5) { "tae_dec: פלט ${osh.joinToString("×")}" }
-            val cAxis = if (osh[2] == 3L) 2 else 1
-            val t = (if (cAxis == 2) osh[1] else osh[2]).toInt()
-            val h = osh[3].toInt(); val w = osh[4].toInt(); val hw = h * w
-            // taehv makes 4 frames per latent frame and drops the first 3: keep the last 49.
-            val skip = (t - FastWanMath.FRAMES).coerceAtLeast(0)
-            val px = IntArray(hw)
-            for (f in skip until t) {
-                fun at(c: Int, i: Int) = v[if (cAxis == 2) (f * 3 + c) * hw + i else (c * t + f) * hw + i]
-                for (i in 0 until hw) {
-                    val r = (FastWanMath.fromRange(at(0, i), imageRange) * 255f + 0.5f).toInt()
-                    val g = (FastWanMath.fromRange(at(1, i), imageRange) * 255f + 0.5f).toInt()
-                    val b = (FastWanMath.fromRange(at(2, i), imageRange) * 255f + 0.5f).toInt()
-                    px[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            // NCTHW when the graph says 48 channels on axis 1, else taehv's own NTCHW. The pack's
+            // decoder has a fixed time axis (9 latent frames): decode 13 in overlapping windows.
+            val ncthw = io.shape.size == 5 && io.shape[1] == FastWanMath.LAT_C.toLong()
+            val fixedT = (if (ncthw) io.shape[2] else io.shape[1]).toInt()
+            val win = if (fixedT in 1 until FastWanMath.LAT_T) fixedT else FastWanMath.LAT_T
+            val per = FastWanMath.LAT_H * FastWanMath.LAT_W
+            val ntchw = FastWanMath.ncthwToNtchw(x, FastWanMath.LAT_C, FastWanMath.LAT_T, per)
+            var img = IntArray(0)
+            var made = 0
+            for ((start, keepFrom) in FastWanMath.decodeWindows(FastWanMath.LAT_T, win)) {
+                val shape = if (ncthw) longArrayOf(1, 48, win.toLong(), 30, 30) else longArrayOf(1, win.toLong(), 48, 30, 30)
+                val feed = if (ncthw) FloatArray(FastWanMath.LAT_C * win * per).also { f ->
+                    for (c in 0 until FastWanMath.LAT_C) System.arraycopy(x, (c * FastWanMath.LAT_T + start) * per, f, c * win * per, win * per)
+                } else ntchw.copyOfRange(start * FastWanMath.LAT_C * per, (start + win) * FastWanMath.LAT_C * per)
+                val (osh, v) = exec("tae_dec", s, listOf(io.spec(shape) to feed), ios(s.outputInfo)) { o, sh -> o.spec(sh) }.values.first()
+                require(osh.size == 5) { "tae_dec: פלט ${osh.joinToString("×")}" }
+                val cAxis = if (osh[2] == 3L) 2 else 1
+                val t = (if (cAxis == 2) osh[1] else osh[2]).toInt()
+                val h = osh[3].toInt(); val w = osh[4].toInt(); val hw = h * w
+                // A graph that keeps taehv's 3 warm-up frames gives 4·n frames: drop them.
+                val skip = if (t == 4 * win) 3 else 0
+                if (img.size != hw) img = IntArray(hw)
+                for (f in skip + keepFrom until t) {
+                    if (made >= FastWanMath.FRAMES) break
+                    fun at(c: Int, i: Int) = v[if (cAxis == 2) (f * 3 + c) * hw + i else (c * t + f) * hw + i]
+                    for (i in 0 until hw) {
+                        val r = (FastWanMath.fromRange(at(0, i), imageRange) * 255f + 0.5f).toInt().coerceIn(0, 255)
+                        val g = (FastWanMath.fromRange(at(1, i), imageRange) * 255f + 0.5f).toInt().coerceIn(0, 255)
+                        val b = (FastWanMath.fromRange(at(2, i), imageRange) * 255f + 0.5f).toInt().coerceIn(0, 255)
+                        img[i] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                    }
+                    onFrame(Bitmap.createBitmap(img, w, h, Bitmap.Config.ARGB_8888))
+                    made++
                 }
-                onFrame(Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888))
             }
-            t - skip
+            made
         }
     }
 

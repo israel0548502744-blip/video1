@@ -58,21 +58,22 @@ class UmT5Tokenizer(private val pieces: List<String>, private val scores: FloatA
             Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT).onUnmappableCharacter(CodingErrorAction.REPORT)
                 .decode(ByteBuffer.wrap(b, off, n)).toString()
 
-        /** One binary layout; null unless it reads the whole file into exactly [expected] pieces. */
+        /** One binary layout; null unless it reads the whole file into exactly the count it names (or [expected]). */
         fun binary(bytes: ByteArray, expected: Int, l: Layout): UmT5Tokenizer? {
             val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-            if (l.header > 0) {
+            // A header carries the piece count in its first 8 bytes. It can be below [expected]: the
+            // real pack's file says 256300 pieces while the embedding table has 256384 rows (padding).
+            val count = if (l.header > 0) {
                 if (bytes.size < l.header) return null
-                // A header must carry the count somewhere in its first 8 bytes.
                 val c0 = bb.getInt(0); val c1 = if (l.header >= 8) bb.getInt(4) else -1
-                if (c0 != expected && c1 != expected) return null
-            }
+                when { c0 in 1..expected -> c0; c1 in 1..expected -> c1; else -> return null }
+            } else expected
             var pos = l.header
-            val end = if (l.score == Score.BLOCK_AFTER) bytes.size - 4 * expected else bytes.size
+            val end = if (l.score == Score.BLOCK_AFTER) bytes.size - 4 * count else bytes.size
             if (end < pos) return null
-            val p = ArrayList<String>(expected); val sc = FloatArray(expected)
+            val p = ArrayList<String>(count); val sc = FloatArray(count)
             var bad = 0
-            for (i in 0 until expected) {
+            for (i in 0 until count) {
                 if (l.score == Score.BEFORE) { if (pos + 4 > end) return null; sc[i] = bb.getFloat(pos); pos += 4 }
                 val n: Int
                 when (l.len) {
@@ -105,11 +106,11 @@ class UmT5Tokenizer(private val pieces: List<String>, private val scores: FloatA
                 if (l.score == Score.NONE) sc[i] = -kotlin.math.ln(1.0 + i).toFloat()
             }
             if (pos != end) return null
-            if (l.score == Score.BLOCK_AFTER) for (i in 0 until expected) sc[i] = bb.getFloat(end + 4 * i)
+            if (l.score == Score.BLOCK_AFTER) for (i in 0 until count) sc[i] = bb.getFloat(end + 4 * i)
             // Sanity: unigram scores are finite log-probabilities, nearly all ≤ 0; pieces are text.
             if (sc.any { !it.isFinite() }) return null
-            if (sc.count { it > 0.5f } > expected / 100) return null
-            if (bad > expected / 100) return null
+            if (sc.count { it > 0.5f } > count / 100) return null
+            if (bad > count / 100) return null
             if (p.size > 2 && p[EOS_ID] != "</s>" && p.take(4).none { it == "</s>" || it == "<pad>" }) return null
             return UmT5Tokenizer(p, sc)
         }

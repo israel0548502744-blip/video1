@@ -50,8 +50,11 @@ object FastWanBind {
         }
         if (TIME_NAMES.any { n.contains(it) } || n == "t") {
             if (c == 1L || c == FastWanMath.LAT_T.toLong() || c == FastWanMath.TOKENS.toLong()) return Role.TIMESTEP
-            if (c == 256L) return Role.TIME_SINUSOID
+            if (c == 256L || c == 512L) return Role.TIME_SINUSOID
         }
+        // The real pack's p0 names it "tsin" [2, 256] (image frame and made frames): not a RoPE table.
+        if ((n == "tsin" || n.contains("sinus") || n.contains("t_sin")) && i.shape.lastOrNull() == 256L && (c == 256L || c == 512L))
+            return Role.TIME_SINUSOID
         if (TEXT_NAMES.any { n.contains(it) } && c == (FastWanMath.TEXT_MAX * FastWanMath.TEXT_HIDDEN).toLong()) return Role.TEXT
         val ropeFull = (FastWanMath.TOKENS * FastWanMath.HEAD_DIM).toLong()
         val ropeHalf = ropeFull / 2

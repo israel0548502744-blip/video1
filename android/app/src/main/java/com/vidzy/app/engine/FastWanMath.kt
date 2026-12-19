@@ -122,6 +122,33 @@ object FastWanMath {
         else -> throw IllegalArgumentException("timestep input with $count values")
     }
 
+    /**
+     * The sinusoid input for [count] values. The pack's p0 takes `tsin` [2, 256]: one row for the
+     * image frame (t = 0, the same rule as [timesteps]) and one for the frames being made (t).
+     */
+    fun sinusoidRows(t: Float, count: Int, dim: Int = 256): FloatArray = when (count) {
+        dim -> sinusoid(t, dim)
+        2 * dim -> sinusoid(0f, dim) + sinusoid(t, dim)
+        else -> throw IllegalArgumentException("timestep sinusoid input with $count values")
+    }
+
+    /**
+     * Windows of [window] latent frames that cover all [total] (the pack's tae_dec takes 9 of 13 at
+     * a time). Each pair is (first latent frame, first output frame of that window to keep): taehv
+     * makes 1 + 4·(n−1) frames for n latent frames, so latent j of a window is output 4j−3..4j.
+     */
+    fun decodeWindows(total: Int, window: Int): List<Pair<Int, Int>> {
+        if (window >= total) return listOf(0 to 0)
+        val out = ArrayList<Pair<Int, Int>>()
+        var covered = 0
+        while (covered < total) {
+            val s = minOf(covered, total - window)
+            out += s to (if (covered == 0) 0 else 4 * (covered - s) - 3)
+            covered = s + window
+        }
+        return out
+    }
+
     /** Wan's sinusoidal timestep embedding: [cos | sin], frequencies 10000^(−i/half). */
     fun sinusoid(t: Float, dim: Int = 256): FloatArray {
         val half = dim / 2

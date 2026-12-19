@@ -80,8 +80,10 @@ def role(i):
     if any(k in n for k in ("timestep", "time", "sigma")) or n == "t":
         if c in (1, 13, TOKENS):
             return "TIMESTEP"
-        if c == 256:
+        if c in (256, 512):
             return "TIME_SINUSOID"
+    if (n == "tsin" or "sinus" in n or "t_sin" in n) and i["shape"] and i["shape"][-1] == 256 and c in (256, 512):
+        return "TIME_SINUSOID"
     if any(k in n for k in ("context", "text", "encoder_hidden", "ctx", "prompt", "umt5", "t5")) and c == TEXT:
         return "TEXT"
     full, half = TOKENS * HEAD_DIM, TOKENS * HEAD_DIM // 2

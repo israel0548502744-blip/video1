@@ -27,6 +27,21 @@ object WanSelfTest {
     const val MAX_MEAN_DIFF = 12f
     const val MIN_CORRELATION = 0.6f
 
+    /**
+     * Ways to run the engine, tried in order when the self-test fails on the CPU. The engine's own
+     * math is right on the server and under ARM emulation, so a phone-only failure most likely sits
+     * in a fast path the emulator does not stress: flash attention (half-precision sums) or the
+     * split of work between threads. The first mode that passes is kept for every run.
+     */
+    data class Mode(val id: String, val label: String, val contextExtras: String, val threads: Int)
+    val MODES = listOf(
+        Mode("default", "רגיל", "", 0),
+        Mode("noflash", "בלי flash attention", "attn_type=s:off", 0),
+        Mode("t4", "4 תהליכונים", "", 4),
+        Mode("t1", "תהליכון אחד, בלי flash attention", "attn_type=s:off", 1),
+    )
+    fun mode(id: String) = MODES.firstOrNull { it.id == id } ?: MODES[0]
+
     class Reference(val frames: Int, val pixels: ByteArray, val prompt: String = PROMPT, val seed: Long = SEED)
 
     data class Result(val meanDiff: Float, val correlation: Float, val frames: Int) {

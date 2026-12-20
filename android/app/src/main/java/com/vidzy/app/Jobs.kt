@@ -83,7 +83,7 @@ object Jobs {
 
     private fun wanFor(ctx: Context, spec: ModelSpec): WanEngine {
         if (Packs.state(ctx, spec.id) !is Packs.State.Ready) throw IllegalStateException("המודל ${spec.title} לא מותקן. אפשר להוריד אותו במסך המודלים")
-        return wan.getOrPut(spec.id) { WanEngine(spec, Packs.dir(ctx, spec.id)) }
+        return wan.getOrPut(spec.id) { WanEngine(spec, Packs.dir(ctx, spec.id)).also { it.mode = WanSelfTest.mode(Prefs.wanMode) } }
     }
 
     private fun closeAll() {
@@ -272,26 +272,52 @@ object Jobs {
      * Wan 2.1 video, so an engine that makes noise on this phone stops here with a clear message
      * instead of after a 20-minute run (see WanSelfTest).
      */
+    /**
+     * Runs the one-minute known-answer check before the first Wan 2.1 video of this app version.
+     * On a wrong picture it first drops the experimental GPU, then tries the safer engine modes
+     * (see [WanSelfTest.MODES]); the first mode that passes is kept for every later run.
+     */
     private fun wanSelfTest(ctx: Context, spec: ModelSpec, run: Run) {
         val gpu = Prefs.gpuExperimental && com.vidzy.app.engine.Gpu.failedThisSession == null
         val key = "${BuildConfig.VERSION_CODE}:${if (gpu) "gpu" else "cpu"}"
         if (Prefs.wanSelfTestPassed == key) return
-        fun test() = wanFor(ctx, spec).selfTest(WanSelfTest.reference(ctx), run, cancelCheck()) { p ->
-            update(JobState(JobKind.GENERATE, p.step, p.fraction, "בדיקת תקינות של המנוע · " + p.detail, model = spec.id))
+        val engine = wanFor(ctx, spec)
+        val ref = WanSelfTest.reference(ctx)
+        fun test(what: String): WanSelfTest.Result {
+            val r = engine.selfTest(ref, run, cancelCheck()) { p ->
+                update(JobState(JobKind.GENERATE, p.step, p.fraction, "בדיקת תקינות של המנוע ($what) · " + p.detail, model = spec.id))
+            }
+            L.i("wan", "self-test [$what, mode ${engine.mode.id}]: ${r.summary()}", run.id)
+            return r
         }
-        var r = test()
-        L.i("wan", "self-test: ${r.summary()}", run.id)
-        if (!r.ok && Prefs.gpuExperimental && com.vidzy.app.engine.Gpu.failedThisSession == null) {
+        var r = test(if (gpu) "GPU" else engine.mode.label)
+        if (r.ok) { Prefs.saveWanSelfTestPassed(key); return }
+        val notes = mutableListOf<String>()
+        if (gpu) {
             // The GPU is the likeliest culprit: stop using it and check the CPU instead.
             L.w("gpu", "self-test failed on the GPU, trying the CPU", run.id)
             com.vidzy.app.engine.Gpu.markFailed("self-test: ${r.summary()}")
-            r = test()
-            L.i("wan", "self-test on the CPU: ${r.summary()}", run.id)
-            if (r.ok) { message = "ה-GPU הניסיוני יצר תמונה שגויה, אז היצירה ממשיכה על ה-CPU."; Prefs.saveWanSelfTestPassed("${BuildConfig.VERSION_CODE}:cpu"); return }
+            notes += "ה-GPU הניסיוני יצר תמונה שגויה, אז היצירה רצה על ה-CPU."
+            r = test(engine.mode.label)
         }
-        if (!r.ok) throw IllegalStateException("בדיקת התקינות של Wan נכשלה: המנוע מייצר תמונה שגויה בטלפון הזה (${r.summary()}). " +
-            "הפרטים במסך דוחות. כדאי להעתיק את הדוח ולשלוח אותו.")
-        Prefs.saveWanSelfTestPassed(key)
+        // Try each safer mode after the one in use, in order.
+        val start = WanSelfTest.MODES.indexOf(engine.mode)
+        for (m in WanSelfTest.MODES.drop(start + 1)) {
+            if (r.ok) break
+            L.w("wan", "self-test failed in mode ${engine.mode.id}, trying ${m.id}", run.id)
+            engine.mode = m
+            r = test(m.label)
+        }
+        if (!r.ok) {
+            engine.mode = WanSelfTest.MODES[0]
+            throw IllegalStateException("בדיקת התקינות של Wan נכשלה בכל דרכי ההרצה: המנוע מייצר תמונה שגויה בטלפון הזה (${r.summary()}). " +
+                "הפרטים במסך דוחות. כדאי להעתיק את הדוח ולשלוח אותו.")
+        }
+        if (engine.mode != WanSelfTest.MODES[0]) notes += "המנוע עובר לדרך הרצה בטוחה יותר: ${engine.mode.label}."
+        Prefs.saveWanMode(engine.mode.id)
+        wan.values.forEach { it.mode = engine.mode }
+        Prefs.saveWanSelfTestPassed("${BuildConfig.VERSION_CODE}:cpu")
+        if (notes.isNotEmpty()) message = notes.joinToString(" ")
     }
 
     /** Out of memory: close every loaded graph so the app stays alive, and say so plainly. */

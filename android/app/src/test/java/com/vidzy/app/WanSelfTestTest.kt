@@ -90,4 +90,19 @@ class WanSelfTestTest {
         val r = ref()
         assertFalse(WanSelfTest.compare(r, expanded(r).take(2), w, h).ok)
     }
+
+    @Test fun modesStartWithTheNormalEngineAndGetSafer() {
+        val m = WanSelfTest.MODES
+        assertEquals("default", m.first().id)
+        assertEquals("", m.first().contextExtras)
+        assertEquals(0, m.first().threads)
+        assertEquals(m.size, m.map { it.id }.toSet().size)
+        assertEquals(1, m.last().threads)
+        assertTrue(m.last().contextExtras.contains("attn_type=s:off"))
+        // Every option is a valid "key=t:value" item for the native layer.
+        m.flatMap { it.contextExtras.split(';') }.filter { it.isNotEmpty() }
+            .forEach { assertTrue(it, Regex("^[a-z_.]+=[bifsF]:.+$").matches(it)) }
+        assertEquals(m[0], WanSelfTest.mode("no-such-mode"))
+        assertEquals("t4", WanSelfTest.mode("t4").id)
+    }
 }

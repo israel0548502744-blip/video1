@@ -48,11 +48,15 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
     private var handleVae: Boolean? = null
     /** The GPU device the open context uses, or null for the CPU. */
     private var handleGpu: String? = null
+    private var handleMode: WanSelfTest.Mode? = null
+
+    /** How the engine runs on this phone (see [WanSelfTest.MODES]); set from the self-test. */
+    @Volatile var mode: WanSelfTest.Mode = WanSelfTest.MODES[0]
 
     private fun file(name: String) = File(dir, name).absolutePath
 
     private fun context(fullVae: Boolean, threads: Int, gpu: String?): Long {
-        if (handle != 0L && handleVae == fullVae && handleGpu == gpu) return handle
+        if (handle != 0L && handleVae == fullVae && handleGpu == gpu && handleMode == mode) return handle
         close()
         if (!SdNative.loaded) throw IllegalStateException("רכיב ה-CPU של Wan לא נטען בטלפון הזה. הפרטים במסך דוחות")
         val names = spec.files.map { it.name }
@@ -69,12 +73,12 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
         // run_once: each part (text encoder, model, decoder) is freed right after its last use,
         // so the 3.6 GB text encoder is not held while the video model runs.
         fun create() = SdNative.create(file(diff), file(Models.UMT5.name), if (fullVae) vae?.let(::file) else null,
-            if (fullVae) null else tae?.let(::file), threads, true, true, Gpu.withExtra(CONTEXT_EXTRAS, backend))
+            if (fullVae) null else tae?.let(::file), threads, true, true, Gpu.withExtra(CONTEXT_EXTRAS, mode.contextExtras, backend))
         val h = if (gpu != null) Gpu.guarded("create $diff") { create() } else create()
         if (h == 0L) throw IllegalStateException("טעינת Wan נכשלה: ${SdNative.lastError()}")
         L.i("wan", "context ready: $diff, ${if (fullVae) "full VAE" else "tiny decoder"}, $threads threads, " +
-            (gpu?.let { "video model on $it" } ?: "CPU"))
-        handle = h; handleVae = fullVae; handleGpu = gpu
+            (gpu?.let { "video model on $it" } ?: "CPU") + ", mode ${mode.id}")
+        handle = h; handleVae = fullVae; handleGpu = gpu; handleMode = mode
         return h
     }
 
@@ -112,7 +116,7 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
 
     private fun frames(req: WanRequest, run: Run, checkCancel: () -> Unit, onProgress: (Neodragon.Progress) -> Unit): Array<ByteArray> {
         val p = req.preset
-        val threads = threadsFor(Runtime.getRuntime().availableProcessors(), p.threads)
+        val threads = threadsFor(Runtime.getRuntime().availableProcessors(), if (mode.threads > 0) mode.threads else p.threads)
         var (h, gpu) = run.stage("הכנת המנוע") { contextFor(p.fullVae, threads, run) }
         L.i("wan", "generate ${p.width}x${p.height}, ${p.frames} frames, ${p.steps} steps, ${p.method}, cfg ${p.cfg}, seed ${req.seed}, " +
             "$threads threads, extras '${p.extras}', ${gpu?.let { "GPU $it" } ?: "CPU"}", run.id)
@@ -223,6 +227,6 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
     }
 
     override fun close() {
-        if (handle != 0L) { SdNative.free(handle); handle = 0L; handleVae = null; handleGpu = null; L.i("wan", "context freed") }
+        if (handle != 0L) { SdNative.free(handle); handle = 0L; handleVae = null; handleGpu = null; handleMode = null; L.i("wan", "context freed") }
     }
 }

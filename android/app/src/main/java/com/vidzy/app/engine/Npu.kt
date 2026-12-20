@@ -177,6 +177,10 @@ interface NpuGraphs : AutoCloseable {
     fun run(name: String, inputs: Map<String, FloatArray>, run: Run?): Map<String, FloatArray>
     /** Closes [name] unless memory is plentiful and [keepIfRoom] is set. */
     fun release(name: String, keepIfRoom: Boolean = false)
+    /** Graphs that run in a fixed cycle from now on (empty: none); decides which kept graph to close first. */
+    var cycle: List<String>
+    /** Closes every kept graph that is not running right now (Android asked for memory). Returns how many. */
+    fun trim(why: String): Int
 }
 
 /**
@@ -192,7 +196,9 @@ class GraphCache(private val packDir: File, private val manifest: Manifest) : Np
     }
 
     private val open = LinkedHashMap<String, NpuGraph>()
+    private val inUse = HashSet<String>()
     val loads = HashMap<String, Int>()
+    @Volatile override var cycle: List<String> = emptyList()
 
     override fun has(name: String) = manifest.graphs.containsKey(name)
     override fun spec(name: String, run: Run?) = get(name, run).spec
@@ -205,11 +211,12 @@ class GraphCache(private val packDir: File, private val manifest: Manifest) : Np
         val f = File(packDir, spec.onnx)
         if (!f.exists()) throw IllegalStateException("חסר קובץ ${spec.onnx}")
         val binMb = File(packDir, spec.bin).length() shr 20
-        // Make room first: close the least recently used parts until this one fits.
-        while (open.isNotEmpty() && Mem.availMb() - binMb < MIN_FREE_MB) {
-            val (victim, g) = open.entries.first()
+        // Make room first: close parts (not needed soon first, see GraphKeep.victims) until this one fits.
+        for (victim in GraphKeep.victims(open.keys.toList(), name, cycle)) {
+            if (Mem.availMb() - binMb >= MIN_FREE_MB) break
+            if (victim in inUse) continue
             L.i("npu", "closing $victim to make room for $name (${binMb} MB, ${Mem.availMb()} MB free)")
-            g.close(); open.remove(victim)
+            open.remove(victim)?.close()
         }
         val load = {
             val t0 = System.nanoTime()
@@ -227,20 +234,32 @@ class GraphCache(private val packDir: File, private val manifest: Manifest) : Np
 
     /** Runs [name] and logs the call (TRACE level: shown in test mode). */
     override fun run(name: String, inputs: Map<String, FloatArray>, run: Run?): Map<String, FloatArray> {
-        val g = get(name, run)
-        val t0 = System.nanoTime()
-        val out = g.run(inputs)
-        L.t("npu", "exec $name ${(System.nanoTime() - t0) / 1_000_000} ms", run?.id)
-        // Touch for LRU order.
-        synchronized(this) { open.remove(name)?.let { open[name] = it } }
-        return out
+        val g = synchronized(this) { get(name, run).also { inUse += name } }
+        try {
+            val t0 = System.nanoTime()
+            val out = g.run(inputs)
+            L.t("npu", "exec $name ${(System.nanoTime() - t0) / 1_000_000} ms", run?.id)
+            return out
+        } finally {
+            // Touch for LRU order.
+            synchronized(this) { inUse -= name; open.remove(name)?.let { open[name] = it } }
+        }
     }
 
     /** Closes [name] unless memory is plentiful and [keepIfRoom] is set. */
     @Synchronized
     override fun release(name: String, keepIfRoom: Boolean) {
         if (keepIfRoom && Mem.availMb() > KEEP_FREE_MB) return
+        if (name in inUse) return
         open.remove(name)?.let { it.close(); L.d("npu", "closed $name") }
+    }
+
+    @Synchronized
+    override fun trim(why: String): Int {
+        val victims = open.keys.filter { it !in inUse }
+        for (v in victims) open.remove(v)?.let { runCatching { it.close() } }
+        if (victims.isNotEmpty()) L.i("npu", "$why: closed ${victims.size} kept graphs: $victims", extra = mapOf("avail_mb" to Mem.availMb()))
+        return victims.size
     }
 
     @Synchronized

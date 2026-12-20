@@ -523,15 +523,20 @@ Java_com_vidzy_app_engine_QnnNative_load(JNIEnv* env, jclass, jstring jPath) {
   if (fstat(fd, &st) != 0) { close(fd); fail("cannot stat " + p); return 0; }
   size_t sz = (size_t)st.st_size;
   void* blob = mmap(nullptr, sz, PROT_READ, MAP_PRIVATE, fd, 0);
-  close(fd);
-  if (blob == MAP_FAILED) { fail("mmap failed for " + p); return 0; }
+  if (blob == MAP_FAILED) { close(fd); fail("mmap failed for " + p); return 0; }
   // The pages are read once, front to back, and never needed again.
   madvise(blob, sz, MADV_SEQUENTIAL);
 
+  // After the context exists, the file's pages are dropped from the page cache too: they are
+  // clean and reclaimable, but 1.5 GB of them per MMDiT stage left the kernel reclaiming under
+  // pressure exactly while the next stage loaded (lmkd kills on that pressure, not on "free").
   struct MapGuard {
-    void* p; size_t n;
-    ~MapGuard() { if (p) munmap(p, n); }
-  } guard{blob, sz};
+    void* p; size_t n; int fd;
+    ~MapGuard() {
+      if (p) munmap(p, n);
+      if (fd >= 0) { posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED); close(fd); }
+    }
+  } guard{blob, sz, fd};
 
   auto m = std::make_unique<Model>();
 
@@ -658,9 +663,13 @@ Java_com_vidzy_app_engine_QnnNative_execute(JNIEnv* env, jclass, jlong h,
   for (size_t i = 0; i < m->outputs.size(); ++i) {
     size_t n = numElems(m->outputs[i]);
     jfloatArray a = env->NewFloatArray((jsize)n);
-    std::vector<float> tmp(n);
-    if (!readTensor(m->outputs[i], m->outBuf[i].data(), tmp.data(), n)) return nullptr;
-    env->SetFloatArrayRegion(a, 0, (jsize)n, tmp.data());
+    if (!a) { fail("out of memory for output " + std::string(tName(m->outputs[i]))); return nullptr; }
+    // Dequantize straight into the Java array: no second full-size float copy on the native heap.
+    jfloat* dst = env->GetFloatArrayElements(a, nullptr);
+    if (!dst) { fail("cannot access output array"); return nullptr; }
+    bool ok = readTensor(m->outputs[i], m->outBuf[i].data(), dst, n);
+    env->ReleaseFloatArrayElements(a, dst, ok ? 0 : JNI_ABORT);
+    if (!ok) return nullptr;
     env->SetObjectArrayElement(res, (jsize)i, a);
     env->DeleteLocalRef(a);
   }

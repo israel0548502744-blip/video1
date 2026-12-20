@@ -34,6 +34,11 @@ class VidzyApp : Application() {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         L.w("memory", "onTrimMemory level $level", extra = mapOf("avail_mb" to Mem.availMb(), "rss_mb" to Mem.rssMb()))
-        if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) Jobs.trim(level)
+        // RUNNING_LOW / RUNNING_CRITICAL (still delivered before Android 14) and BACKGROUND or worse
+        // are real memory pressure; UI_HIDDEN only means the screen was left.
+        @Suppress("DEPRECATION")
+        val pressure = level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level == ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL || level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND
+        if (pressure) Jobs.trim(level, evictIdle = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
     }
 }

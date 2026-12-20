@@ -1,5 +1,6 @@
 package com.vidzy.app.ui
 
+import com.vidzy.app.engine.VideoLibrary
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -13,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
@@ -94,20 +96,24 @@ fun DownloadHints(needBytes: Long) {
 fun openVideo(ctx: Context, file: File) {
     runCatching {
         val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", file)
-        ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/mp4")
+        ctx.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, VideoLibrary.mime(file))
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
-    }.onFailure { L.e("ui", "open video failed", it); Jobs.message = "לא הצלחתי לפתוח את הסרטון. " + Txt.whyFailed(it) }
+    }.onFailure { L.e("ui", "open video failed", it); Jobs.message = "לא הצלחתי לפתוח את ${what(file)}. " + Txt.whyFailed(it) }
 }
 
 fun shareVideo(ctx: Context, file: File) {
-    runCatching { Export.share(ctx, file, "video/mp4") }
+    runCatching { Export.share(ctx, file, VideoLibrary.mime(file)) }
         .onFailure { L.e("ui", "share failed", it); Jobs.message = "השיתוף נכשל. " + Txt.whyFailed(it) }
 }
 
 fun saveToGallery(ctx: Context, file: File): Boolean = runCatching { Gallery.save(ctx, file) }
-    .onSuccess { Jobs.message = "הסרטון נשמר בגלריה, בתיקייה ${Fmt.ltr("Movies/Vidzy")}" }
+    .onSuccess { Jobs.message = if (VideoLibrary.isImage(file)) "התמונה נשמרה בגלריה, בתיקייה ${Fmt.ltr("Pictures/Vidzy")}"
+        else "הסרטון נשמר בגלריה, בתיקייה ${Fmt.ltr("Movies/Vidzy")}" }
     .onFailure { L.e("ui", "gallery save failed", it); Jobs.message = "השמירה בגלריה נכשלה. " + Txt.whyFailed(it) }
     .isSuccess
+
+/** "the image" or "the video", for messages. */
+fun what(file: File) = if (VideoLibrary.isImage(file)) "התמונה" else "הסרטון"
 
 private fun videosDir(ctx: Context) = File(ctx.filesDir, "videos")
 
@@ -121,13 +127,13 @@ fun VideoShelf(skip: File?) {
     var tick by remember { mutableIntStateOf(0) }
     val files by produceState(emptyList<File>(), tick, skip, Jobs.active == null) {
         value = withContext(Dispatchers.IO) {
-            videosDir(ctx).listFiles { f -> f.isFile && f.name.endsWith(".mp4") && f.length() > 0 }.orEmpty()
+            videosDir(ctx).listFiles { f -> VideoLibrary.isMedia(f) }.orEmpty()
                 .filter { it.path != skip?.path }.sortedByDescending { it.lastModified() }
         }
     }
     var confirm by remember { mutableStateOf<File?>(null) }
     if (files.isEmpty()) return
-    Section(title = "סרטונים קודמים (${files.size})") {
+    Section(title = "יצירות קודמות (${files.size})") {
         files.take(20).forEachIndexed { i, f ->
             if (i > 0) RowDivider()
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -136,7 +142,7 @@ fun VideoShelf(skip: File?) {
                     Spacer(Modifier.width(10.dp))
                     Column {
                         Text(Fmt.date(f.lastModified()), color = C.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Text(Fmt.bytes(f.length()) + " · נגיעה מנגנת", color = C.Sub, fontSize = 11.sp)
+                        Text(Fmt.bytes(f.length()) + if (VideoLibrary.isImage(f)) " · תמונה · נגיעה פותחת" else " · נגיעה מנגנת", color = C.Sub, fontSize = 11.sp)
                     }
                 }
                 CircleIcon(Icons.Rounded.Share, "שיתוף", size = 36.dp) { shareVideo(ctx, f) }
@@ -148,8 +154,8 @@ fun VideoShelf(skip: File?) {
     confirm?.let { f ->
         AlertDialog(
             onDismissRequest = { confirm = null },
-            title = { Text("למחוק את הסרטון?") },
-            text = { Text("הוא יימחק מהאפליקציה. עותק ששמרת בגלריה נשאר שם.") },
+            title = { Text("למחוק את ${what(f)}?") },
+            text = { Text("הקובץ יימחק מהאפליקציה. עותק ששמרת בגלריה נשאר שם.") },
             confirmButton = { TextButton({ confirm = null; com.vidzy.app.engine.VideoLibrary.delete(f); tick++ }) { Text("מחיקה", color = C.Text) } },
             dismissButton = { TextButton({ confirm = null }) { Text("ביטול", color = C.Sub) } },
             containerColor = C.CardHigh, titleContentColor = C.Text, textContentColor = C.Sub,
@@ -162,13 +168,17 @@ fun Thumb(f: File, size: androidx.compose.ui.unit.Dp = 56.dp) {
     val bmp by produceState<Bitmap?>(null, f.path) {
         value = withContext(Dispatchers.IO) {
             runCatching {
-                MediaMetadataRetriever().use { r -> r.setDataSource(f.path); r.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 160, 160) }
+                if (VideoLibrary.isImage(f)) android.graphics.BitmapFactory.decodeFile(f.path, android.graphics.BitmapFactory.Options().apply {
+                    // Thumbnails only: decode at a fraction of the size.
+                    inSampleSize = 4
+                })
+                else MediaMetadataRetriever().use { r -> r.setDataSource(f.path); r.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 160, 160) }
             }.getOrNull()
         }
     }
     Box(Modifier.size(size).clip(RoundedCornerShape(12.dp)).background(C.veil(0x14)), contentAlignment = Alignment.Center) {
         val b = bmp
         if (b != null) Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
-        else Icon(Icons.Rounded.Movie, null, tint = C.Faint, modifier = Modifier.size(24.dp))
+        else Icon(if (VideoLibrary.isImage(f)) Icons.Rounded.Image else Icons.Rounded.Movie, null, tint = C.Faint, modifier = Modifier.size(24.dp))
     }
 }

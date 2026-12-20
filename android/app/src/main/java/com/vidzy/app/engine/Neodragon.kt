@@ -24,6 +24,8 @@ enum class Quality(val he: String, val detail: String, val upscale: Boolean) {
 data class GenRequest(val prompt: String, val seed: Long, val quality: Quality, val image: Bitmap? = null,
                       val resume: Checkpoint? = null, val checkpoint: Boolean = true)
 
+data class ImageResult(val file: File, val bitmap: Bitmap, val width: Int, val height: Int)
+
 data class GenResult(val video: File, val poster: Bitmap, val frames: Int, val width: Int, val height: Int, val fps: Int)
 
 /**
@@ -49,6 +51,8 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
         const val SLOW_PAUSE_MS = 30_000L
 
         /** Steps shown on the progress screen, in order. */
+        /** Steps of image mode, in order. */
+        val IMAGE_STEPS = listOf("text" to "טוקנייזרים", "frame" to "ציור התמונה (SSD-1B)", "upscale" to "הגדלה פי 2", "save" to "שמירת PNG")
         val STEPS = listOf("text" to "מקודדי טקסט", "frame" to "פריים ראשון", "vae" to "קידוד הפריים",
             "mmdit" to "יצירת התנועה (MMDiT)", "decode" to "פענוח והגדלה", "save" to "שמירת MP4")
     }
@@ -237,6 +241,55 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
     }
 
     /** Prompt -> first frame with SSD-1B and 4 LCM steps (FirstFrame.kt). */
+    /**
+     * Image mode: only Neodragon's first stage (CLIP-L/G + SSD-1B UNet, 4 LCM steps, SSD-1B VAE
+     * decoder), saved as a PNG. No video graphs are loaded. With [Quality.upscale] the image goes
+     * through QuickSRNet 2x when its size matches the upscaler's (the video frame size).
+     */
+    fun image(req: GenRequest, run: Run, out: File, checkCancel: () -> Unit, onProgress: (Progress) -> Unit): ImageResult {
+        AppAssets.load(packDir)
+        VideoStructure.load(packDir)
+        slow = false
+        cache.cycle = emptyList()
+        val full = req.prompt + vs.optString("prompt_modifier", PROMPT_MODIFIER)
+        onProgress(Progress("text", 0f, "CLIP"))
+        val tok = run.stage("טוקנייזרים") { ClipTokenizer(packDir) }
+        checkCancel()
+        onProgress(Progress("frame", 0f, "SSD-1B"))
+        var bmp = run.stage("תמונה (SSD-1B)") {
+            firstFrame(full, req.seed, run, tok) { i, n -> onProgress(Progress("frame", i / n.toFloat(), "צעד $i מתוך $n")); checkCancel() }
+        }
+        for (n in listOf("ssd1bunet", "ssd1bvaedec", "clipl", "clipg")) cache.release(n, keepIfRoom = true)
+        checkCancel()
+        val vw = vs.getInt("video_width"); val vh = vs.getInt("video_height")
+        if (req.quality.upscale) {
+            if (bmp.width == vw && bmp.height == vh) {
+                onProgress(Progress("upscale", 0f, "QuickSRNet"))
+                bmp = run.stage("הגדלה פי 2") {
+                    val px = IntArray(vw * vh); bmp.getPixels(px, 0, vw, 0, 0, vw, vh)
+                    val plane = vw * vh
+                    val v = FloatArray(3 * plane)
+                    for (i in 0 until plane) {
+                        val c = px[i]
+                        v[i] = ((c shr 16) and 0xFF) / 127.5f - 1f
+                        v[plane + i] = ((c shr 8) and 0xFF) / 127.5f - 1f
+                        v[2 * plane + i] = (c and 0xFF) / 127.5f - 1f
+                    }
+                    upscaleFrame(v, 0, vh, vw, run).also { cache.release("quicksrm2x", keepIfRoom = true) }
+                }
+            } else L.i("neodragon", "image ${bmp.width}x${bmp.height} does not match the upscaler (${vw}x$vh): kept as is", run.id)
+        }
+        onProgress(Progress("save", 0f, ""))
+        run.stage("שמירת PNG") {
+            out.parentFile?.mkdirs()
+            val tmp = File(out.path + ".part")
+            tmp.outputStream().use { if (!bmp.compress(Bitmap.CompressFormat.PNG, 100, it)) error("שמירת התמונה נכשלה") }
+            if (!tmp.renameTo(out)) error("שמירת התמונה נכשלה")
+        }
+        L.i("neodragon", "image ${bmp.width}x${bmp.height}, ${out.length() shr 10} KB", run.id)
+        return ImageResult(out, bmp, bmp.width, bmp.height)
+    }
+
     private fun firstFrame(full: String, seed: Long, run: Run, tok: ClipTokenizer, onStep: (Int, Int) -> Unit): Bitmap {
         val cfg = AppAssets.config
         val height = cfg.getInt("height"); val width = cfg.getInt("width")

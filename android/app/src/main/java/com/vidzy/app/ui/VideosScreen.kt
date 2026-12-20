@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
@@ -27,7 +28,7 @@ import com.vidzy.app.log.Runs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Every video the app made (files/videos): play, save to the gallery, share, delete. */
+/** Every video and image the app made (files/videos): open, save to the gallery, share, delete. */
 @Composable
 fun VideosScreen() {
     val ctx = LocalContext.current
@@ -38,15 +39,15 @@ fun VideosScreen() {
     var confirm by remember { mutableStateOf<VideoLibrary.Item?>(null) }
 
     Column(Modifier.fillMaxSize()) {
-        TopBar("הסרטונים שלי")
+        TopBar("הסרטונים והתמונות שלי")
         val list = items
         when {
             list == null -> {}
             list.isEmpty() -> Column(Modifier.padding(16.dp)) {
                 Section {
-                    Text("עדיין אין סרטונים", color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("עדיין אין סרטונים או תמונות", color = C.Text, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
-                    Text("כל סרטון שתיצור יופיע כאן, וגם סרטונים שנוצרו במדידה.", color = C.Sub, fontSize = 13.sp)
+                    Text("כל סרטון ותמונה שתיצור יופיעו כאן, וגם סרטונים שנוצרו במדידה.", color = C.Sub, fontSize = 13.sp)
                     Spacer(Modifier.height(12.dp))
                     PrimaryButton("ליצירת סרטון") { Nav.go(Tab.CREATE) }
                 }
@@ -59,7 +60,9 @@ fun VideosScreen() {
                 item {
                     val bytes = list.sumOf { it.bytes }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Chip("${list.size} סרטונים")
+                        val images = list.count { it.isImage }
+                        if (list.size - images > 0) Chip("${list.size - images} סרטונים")
+                        if (images > 0) Chip("$images תמונות")
                         Chip(Fmt.bytes(bytes))
                     }
                 }
@@ -71,8 +74,8 @@ fun VideosScreen() {
     confirm?.let { v ->
         AlertDialog(
             onDismissRequest = { confirm = null },
-            title = { Text("למחוק את הסרטון?") },
-            text = { Text("הוא יימחק מהאפליקציה. עותק ששמרת בגלריה נשאר שם.") },
+            title = { Text("למחוק את ${what(v.file)}?") },
+            text = { Text("הקובץ יימחק מהאפליקציה. עותק ששמרת בגלריה נשאר שם.") },
             confirmButton = { TextButton({ confirm = null; VideoLibrary.delete(v.file); tick++ }) { Text("מחיקה", color = C.Text) } },
             dismissButton = { TextButton({ confirm = null }) { Text("ביטול", color = C.Sub) } },
             containerColor = C.CardHigh, titleContentColor = C.Text, textContentColor = C.Sub,
@@ -83,13 +86,15 @@ fun VideosScreen() {
 @Composable
 private fun VideoCard(v: VideoLibrary.Item, onDelete: () -> Unit) {
     val ctx = LocalContext.current
-    val duration by produceState<Long?>(null, v.file.path) { value = withContext(Dispatchers.IO) { VideoLibrary.durationMs(v.file) } }
+    val duration by produceState<Long?>(null, v.file.path) {
+        value = if (v.isImage) null else withContext(Dispatchers.IO) { VideoLibrary.durationMs(v.file) }
+    }
     Section {
         Row(Modifier.fillMaxWidth().pressable { openVideo(ctx, v.file) }, verticalAlignment = Alignment.CenterVertically) {
             Thumb(v.file, 84.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(v.prompt ?: if (v.bench) "סרטון מדידה" else "סרטון בלי תיאור",
+                Text(v.prompt ?: if (v.bench) "סרטון מדידה" else if (v.isImage) "תמונה בלי תיאור" else "סרטון בלי תיאור",
                     color = if (v.prompt != null) C.Text else C.Sub, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 3, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
@@ -97,6 +102,7 @@ private fun VideoCard(v: VideoLibrary.Item, onDelete: () -> Unit) {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (v.isImage) Chip("תמונה")
             v.model?.let { Chip(modelName(it)) }
             duration?.let { Chip(Fmt.ltr("%.1f".format(it / 1000.0)) + " שנ׳") }
             Chip(Fmt.bytes(v.bytes))
@@ -104,7 +110,7 @@ private fun VideoCard(v: VideoLibrary.Item, onDelete: () -> Unit) {
         }
         RowDivider()
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-            Action(Icons.Rounded.PlayArrow, "ניגון") { openVideo(ctx, v.file) }
+            Action(if (v.isImage) Icons.Rounded.Image else Icons.Rounded.PlayArrow, if (v.isImage) "פתיחה" else "ניגון") { openVideo(ctx, v.file) }
             Action(Icons.Rounded.Download, "לגלריה") { saveToGallery(ctx, v.file) }
             Action(Icons.Rounded.Share, "שיתוף") { shareVideo(ctx, v.file) }
             Action(Icons.Rounded.Delete, "מחיקה") { onDelete() }

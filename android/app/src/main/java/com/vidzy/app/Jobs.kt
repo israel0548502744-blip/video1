@@ -69,6 +69,10 @@ object Jobs {
 
     var active by mutableStateOf<JobState?>(null); internal set
     var lastVideo by mutableStateOf<GenResult?>(null); private set
+    /** The last image made in image mode; shown instead of [lastVideo] when it is newer. */
+    var lastImage by mutableStateOf<com.vidzy.app.engine.ImageResult?>(null); private set
+    /** The progress screen's step list for image mode. */
+    const val IMAGE_MODEL = "neodragon:image"
     var lastRun by mutableStateOf<RunRec?>(null); private set
     var message by mutableStateOf<String?>(null)
 
@@ -214,9 +218,31 @@ object Jobs {
         if (rec.status != Status.THERMAL) Checkpoint.clear(ctx)
         loadPending(ctx)
         afterFailure(rec)
-        if (res != null) lastVideo = res
+        if (res != null) { lastVideo = res; lastImage = null }
         else message = when (rec.status) {
             Status.THERMAL -> (rec.error?.substringAfter(": ") ?: rec.status.he) + ". אפשר להמשיך מהמסך הראשי"
+            Status.CANCELLED -> "היצירה בוטלה"
+            else -> friendly(rec)
+        }
+    }
+
+    /** Image mode: Neodragon's first stage only (SSD-1B on the NPU), saved as a PNG in the library. */
+    fun generateImage(ctx: Context, prompt: String, seed: Long, quality: Quality) = launch(ctx, JobKind.GENERATE) {
+        val params = mapOf("prompt" to Prefs.promptForLog(prompt), "seed" to seed, "quality" to quality.name, "mode" to "image")
+        val (rec, res) = Runs.track("generate", "neodragon", params) { run ->
+            withContext(Dispatchers.Default) {
+                wan.values.forEach { it.close() }; wan.clear()
+                engineFor(ctx).image(GenRequest(prompt, seed, quality), run, File(ctx.filesDir, "videos/${run.id}.png"), cancelCheck()) { p ->
+                    update(JobState(JobKind.GENERATE, p.step, p.fraction, p.detail, model = IMAGE_MODEL))
+                }
+            }
+        }
+        lastRun = rec
+        res?.let { VideoLibrary.writeMeta(it.file, prompt, "neodragon") }
+        afterFailure(rec)
+        if (res != null) { lastImage = res; lastVideo = null }
+        else message = when (rec.status) {
+            Status.THERMAL -> rec.error?.substringAfter(": ") ?: rec.status.he
             Status.CANCELLED -> "היצירה בוטלה"
             else -> friendly(rec)
         }
@@ -238,7 +264,7 @@ object Jobs {
         lastRun = rec
         res?.let { VideoLibrary.writeMeta(it.video, prompt, spec.id) }
         afterFailure(rec)
-        if (res != null) lastVideo = res
+        if (res != null) { lastVideo = res; lastImage = null }
         else message = when (rec.status) {
             Status.THERMAL -> rec.error?.substringAfter(": ") ?: rec.status.he
             Status.CANCELLED -> "היצירה בוטלה"
@@ -268,7 +294,7 @@ object Jobs {
         lastRun = rec
         res?.let { VideoLibrary.writeMeta(it.video, prompt, spec.id) }
         afterFailure(rec)
-        if (res != null) lastVideo = res
+        if (res != null) { lastVideo = res; lastImage = null }
         else message = when (rec.status) {
             Status.THERMAL -> rec.error?.substringAfter(": ") ?: rec.status.he
             Status.CANCELLED -> "היצירה בוטלה"

@@ -106,6 +106,12 @@ class ScreenshotTest {
         Jobs.active = JobState(JobKind.GENERATE, "mmdit", 0.56f, "יחידה 3 מתוך 6", startedAt = System.currentTimeMillis() - 14_000)
         shot("02-generating")
     }
+    @Test fun generatingImage() {
+        Nav.tab = Tab.CREATE
+        Jobs.active = JobState(JobKind.GENERATE, "frame", 0.5f, "צעד 2 מתוך 4", startedAt = System.currentTimeMillis() - 4_000,
+            model = Jobs.IMAGE_MODEL)
+        shot("02c-generating-image")
+    }
     @Test fun heatPauseSteps() {
         shot("02b-heat-pause") {
             com.vidzy.app.ui.Section(title = "יוצר סרטון") {
@@ -124,6 +130,12 @@ class ScreenshotTest {
         v("r1218-0910", "חתול כתום ישן על אדן חלון בשמש של בוקר, מצלמה מתקרבת לאט", "wan21_1_3b")
         v("r1217-2200", "a red fox running through fresh snow at golden hour", "wan21_1_3b", bench = true)
         v("r1216-1500", null, "neodragon")
+        java.io.File(dir, "r1219-0800.png").apply {
+            val b = android.graphics.Bitmap.createBitmap(64, 40, android.graphics.Bitmap.Config.ARGB_8888)
+            b.eraseColor(android.graphics.Color.GRAY)
+            outputStream().use { b.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            com.vidzy.app.engine.VideoLibrary.writeMeta(this, "a lighthouse on a cliff at sunset", "neodragon")
+        }
         Nav.tab = Tab.VIDEOS; shot("07-videos")
     }
     @Test fun videosEmpty() {

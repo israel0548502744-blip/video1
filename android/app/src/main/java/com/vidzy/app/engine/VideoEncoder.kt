@@ -108,24 +108,27 @@ class VideoEncoder(private val out: File, private val w: Int, private val h: Int
 
 /** Copies a finished video into the gallery (Movies/Vidzy). */
 object Gallery {
-    fun save(ctx: Context, video: File): Uri {
+    /** Videos go to Movies/Vidzy, images (image mode) to Pictures/Vidzy. */
+    fun save(ctx: Context, file: File): Uri {
+        val image = VideoLibrary.isImage(file)
         val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, video.name)
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/Vidzy")
-            put(MediaStore.Video.Media.IS_PENDING, 1)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, VideoLibrary.mime(file))
+            put(MediaStore.MediaColumns.RELATIVE_PATH, if (image) "Pictures/Vidzy" else "Movies/Vidzy")
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val r = ctx.contentResolver
-        val uri = r.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: error("הגלריה לא קיבלה את הסרטון")
+        val target = if (image) MediaStore.Images.Media.EXTERNAL_CONTENT_URI else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val uri = r.insert(target, values) ?: error(if (image) "הגלריה לא קיבלה את התמונה" else "הגלריה לא קיבלה את הסרטון")
         try {
-            (r.openOutputStream(uri) ?: error("לא ניתן לכתוב לגלריה")).use { os -> video.inputStream().use { it.copyTo(os) } }
+            (r.openOutputStream(uri) ?: error("לא ניתן לכתוב לגלריה")).use { os -> file.inputStream().use { it.copyTo(os) } }
         } catch (e: Throwable) {
             runCatching { r.delete(uri, null, null) }  // no half-written, hidden entry left behind
             throw e
         }
-        values.clear(); values.put(MediaStore.Video.Media.IS_PENDING, 0)
+        values.clear(); values.put(MediaStore.MediaColumns.IS_PENDING, 0)
         r.update(uri, values, null, null)
-        L.i("video", "saved ${video.name} to gallery (${video.length() shr 10} KB)")
+        L.i("video", "saved ${file.name} to gallery (${file.length() shr 10} KB)")
         return uri
     }
 }

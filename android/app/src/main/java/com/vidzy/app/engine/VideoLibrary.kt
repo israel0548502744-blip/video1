@@ -24,7 +24,12 @@ object VideoLibrary {
         val bench: Boolean,
         val created: Long,
         val bytes: Long,
-    )
+    ) { val isImage get() = VideoLibrary.isImage(file) }
+
+    /** Image mode saves PNGs next to the videos. */
+    fun isImage(f: File) = f.extension.equals("png", ignoreCase = true)
+    fun isMedia(f: File) = f.isFile && f.length() > 0 && (f.name.endsWith(".mp4") || isImage(f))
+    fun mime(f: File) = if (isImage(f)) "image/png" else "video/mp4"
 
     fun dir(ctx: Context) = File(ctx.filesDir, "videos")
     fun metaFile(video: File) = File(video.parentFile, video.nameWithoutExtension + ".json")
@@ -47,7 +52,7 @@ object VideoLibrary {
     /** Newest first. [runs] lets old videos (no .json) show their model and prompt. */
     fun list(ctx: Context, runs: List<RunRec>): List<Item> {
         val byId = runs.associateBy { it.id }
-        return dir(ctx).listFiles { f -> f.isFile && f.name.endsWith(".mp4") && f.length() > 0 }.orEmpty()
+        return dir(ctx).listFiles { f -> isMedia(f) }.orEmpty()
             .map { f ->
                 val m = readMeta(f)
                 val r = byId[f.nameWithoutExtension]
@@ -64,7 +69,7 @@ object VideoLibrary {
     fun delete(item: File): Boolean {
         metaFile(item).delete()
         val ok = item.delete()
-        L.i("videos", "video ${item.name} deleted by user (ok=$ok)")
+        L.i("videos", "${if (isImage(item)) "image" else "video"} ${item.name} deleted by user (ok=$ok)")
         return ok
     }
 }

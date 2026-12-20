@@ -64,10 +64,13 @@ fun CreateScreen() {
     var image by remember { mutableStateOf<Bitmap?>(null) }
     var modelId by rememberSaveable { mutableStateOf(Models.WAN21.id) }
     var presetId by rememberSaveable { mutableStateOf("draft") }
+    var makeImage by rememberSaveable { mutableStateOf(false) }
     val spec = Models.byId(modelId) ?: Models.WAN21
     val isWan = spec.presets.isNotEmpty()
     /** FastWan on the NPU: image to video only, one fixed size. */
     val isFastWan = spec.id == Models.FASTWAN.id
+    /** Neodragon only: an image from its first stage (SSD-1B) instead of a video. */
+    val imageMode = makeImage && !isWan && !isFastWan
     val preset = spec.presets.firstOrNull { it.id == presetId } ?: spec.presets.firstOrNull()
     val packTick = Packs.tick.intValue
     val ready = remember(packTick, Jobs.active, modelId) { Packs.state(ctx, spec.id) is Packs.State.Ready }
@@ -90,7 +93,7 @@ fun CreateScreen() {
         }.onFailure { L.e("ui", "could not read picked image", it) }.getOrNull()
     }
 
-    Screen("יצירת סרטון") {
+    Screen(if (imageMode) "יצירת תמונה" else "יצירת סרטון") {
         GradientText("וידאו מטקסט, בלי אינטרנט", 22.sp, Modifier.enter(0))
         Section(Modifier.enter(1), title = "מודל") {
             Segmented(Models.creatable, spec, { it.short }) { modelId = it.id; presetId = it.presets.firstOrNull()?.id ?: "draft" }
@@ -98,8 +101,13 @@ fun CreateScreen() {
             Text(when {
                 isFastWan -> "רץ על ה-NPU של Snapdragon 8 Elite. מתמונה לסרטון בלבד: 480×480, 49 פריימים (2 שניות), 3 צעדים."
                 isWan -> "רץ על המעבד הראשי של הטלפון. סרטון קצר לוקח כמה דקות או יותר."
+                imageMode -> "רץ על ה-NPU של הטלפון: רק השלב הראשון של Neodragon (SSD-1B) מצייר תמונה אחת, בכמה שניות."
                 else -> "רץ על ה-NPU של הטלפון: 49 פריימים, 2 שניות."
             }, color = C.Sub, fontSize = 12.sp)
+            if (!isWan && !isFastWan) {
+                Spacer(Modifier.height(10.dp))
+                Segmented(listOf(false, true), makeImage, { if (it) "תמונה" else "סרטון" }) { makeImage = it }
+            }
         }
 
         if (!ready) Section(Modifier.enter(1)) {
@@ -124,7 +132,7 @@ fun CreateScreen() {
         if (running?.kind == JobKind.GENERATE) {
             GenerateProgress()
         } else {
-            Section(Modifier.enter(2), title = "מה יקרה בסרטון") {
+            Section(Modifier.enter(2), title = if (imageMode) "מה יהיה בתמונה" else "מה יקרה בסרטון") {
                 // English is typed here, so the field reads left to right while the screen stays RTL.
                 OutlinedTextField(prompt, { prompt = it }, Modifier.fillMaxWidth().heightIn(min = 110.dp),
                     placeholder = { Text("למשל: " + Fmt.ltr("a red fox running through fresh snow"), color = C.Faint) },
@@ -143,10 +151,10 @@ fun CreateScreen() {
                 } else {
                     Segmented(Quality.entries, quality, { it.he }) { quality = it }
                     Spacer(Modifier.height(6.dp))
-                    Text(Txt.bidi(quality.detail), color = C.Sub, fontSize = 12.sp)
+                    Text(Txt.bidi(if (imageMode) imageDetail(quality) else quality.detail), color = C.Sub, fontSize = 12.sp)
                 }
             }
-            if (!isWan) Section(Modifier.enter(4), title = if (isFastWan) "תמונה (חובה)" else "תמונת פתיחה (לא חובה)") {
+            if (!isWan && !imageMode) Section(Modifier.enter(4), title = if (isFastWan) "תמונה (חובה)" else "תמונת פתיחה (לא חובה)") {
                 if (isFastWan) {
                     Text("המודל הזה הופך תמונה לסרטון בלבד. התמונה תיחתך לריבוע מהמרכז.", color = C.Sub, fontSize = 12.sp)
                     Spacer(Modifier.height(8.dp))
@@ -170,13 +178,15 @@ fun CreateScreen() {
                     Spacer(Modifier.width(10.dp))
                     CircleIcon(Icons.Rounded.Casino, "מספר התחלה אקראי") { seedText = (0..999_999).random().toString() }
                 }
-                Text("אותו תיאור ואותו מספר נותנים אותו סרטון. מספר אחר נותן גרסה אחרת.", color = C.Faint, fontSize = 11.sp)
+                Text(if (imageMode) "אותו תיאור ואותו מספר נותנים אותה תמונה. מספר אחר נותן גרסה אחרת."
+                    else "אותו תיאור ואותו מספר נותנים אותו סרטון. מספר אחר נותן גרסה אחרת.", color = C.Faint, fontSize = 11.sp)
             }
             PrimaryButton("יצירה", Modifier.fillMaxWidth(), icon = Icons.Rounded.AutoAwesome,
                 enabled = ready && npuWhy == null && prompt.isNotBlank() && running == null && (!isFastWan || image != null)) {
                 val seed = seedText.toLongOrNull() ?: 42L
                 val img = image
-                if (isFastWan && img != null) Jobs.generateFastWan(ctx, prompt.trim(), seed, img)
+                if (imageMode) Jobs.generateImage(ctx, prompt.trim(), seed, quality)
+                else if (isFastWan && img != null) Jobs.generateFastWan(ctx, prompt.trim(), seed, img)
                 else if (isWan && preset != null) Jobs.generateWan(ctx, spec, prompt.trim(), seed, preset)
                 else Jobs.generate(ctx, prompt.trim(), seed, quality, image)
             }
@@ -185,11 +195,31 @@ fun CreateScreen() {
                 npuWhy != null -> Text(npuWhy, color = C.Sub, fontSize = 12.sp)
                 running != null -> Text("רצה עכשיו משימה אחרת: ${running.kind.he}. אפשר ליצור כשהיא תסתיים.", color = C.Sub, fontSize = 12.sp)
                 !ready -> Text("קודם צריך להוריד את המודל, במסך המודלים.", color = C.Sub, fontSize = 12.sp)
-                prompt.isBlank() -> Text("צריך קודם לכתוב מה יקרה בסרטון.", color = C.Sub, fontSize = 12.sp)
+                prompt.isBlank() -> Text(if (imageMode) "צריך קודם לכתוב מה יהיה בתמונה." else "צריך קודם לכתוב מה יקרה בסרטון.", color = C.Sub, fontSize = 12.sp)
                 isFastWan && image == null -> Text("צריך לבחור תמונה: המודל הזה הופך תמונה לסרטון.", color = C.Sub, fontSize = 12.sp)
             }
         }
 
+        Jobs.lastImage?.let { im ->
+            Section(title = "התמונה האחרונה") {
+                Image(im.bitmap.asImageBitmap(), "התמונה שנוצרה. נגיעה פותחת אותה",
+                    Modifier.fillMaxWidth().aspectRatio(im.width.toFloat() / im.height).clip(RoundedCornerShape(18.dp))
+                        .border(1.dp, C.Stroke, RoundedCornerShape(18.dp)).pressable { openVideo(ctx, im.file) },
+                    contentScale = ContentScale.Fit)
+                Spacer(Modifier.height(8.dp))
+                Text("${Fmt.ltr("${im.width}×${im.height}")} · ${Fmt.ltr("PNG")} · נגיעה בתמונה פותחת אותה", color = C.Sub, fontSize = 12.sp)
+                Jobs.lastRun?.let { r -> Text("זמן כולל: ${Fmt.ms(r.totalMs)} · שיא זיכרון ${Fmt.mb(r.peakRss)}", color = C.Sub, fontSize = 12.sp) }
+                Spacer(Modifier.height(10.dp))
+                var saved by remember(im.file.path) { mutableStateOf(false) }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SoftButton(if (saved) "נשמרה בגלריה" else "שמירה בגלריה", Modifier.weight(1f),
+                        icon = if (saved) Icons.Rounded.CheckCircle else Icons.Rounded.Download, enabled = !saved) {
+                        saved = saveToGallery(ctx, im.file)
+                    }
+                    SoftButton("שיתוף", Modifier.weight(1f), icon = Icons.Rounded.Share) { shareVideo(ctx, im.file) }
+                }
+            }
+        }
         Jobs.lastVideo?.let { v ->
             Section(title = "הסרטון האחרון") {
                 VideoPlayer(v.video, Modifier.fillMaxWidth().aspectRatio(if (v.width > 0 && v.height > 0) v.width.toFloat() / v.height else 1f)
@@ -209,14 +239,14 @@ fun CreateScreen() {
                 }
             }
         }
-        if (running?.kind != JobKind.GENERATE) VideoShelf(skip = Jobs.lastVideo?.video)
+        if (running?.kind != JobKind.GENERATE) VideoShelf(skip = Jobs.lastVideo?.video ?: Jobs.lastImage?.file)
     }
 }
 
 @Composable
 private fun GenerateProgress() {
     val s = Jobs.active ?: return
-    Section(title = "יוצר סרטון") {
+    Section(title = if (s.model == Jobs.IMAGE_MODEL) "יוצר תמונה" else "יוצר סרטון") {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             ProgressRing(s.fraction, Modifier.size(150.dp)) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -228,6 +258,7 @@ private fun GenerateProgress() {
         Spacer(Modifier.height(12.dp))
         val steps = when (s.model) {
             Packs.NEODRAGON -> Neodragon.STEPS
+            Jobs.IMAGE_MODEL -> Neodragon.IMAGE_STEPS
             Models.FASTWAN.id -> FastWanEngine.STEPS
             else -> WanEngine.STEPS
         }
@@ -240,6 +271,9 @@ private fun GenerateProgress() {
         SoftButton("ביטול", Modifier.fillMaxWidth(), icon = Icons.Rounded.Close) { Jobs.cancel() }
     }
 }
+
+/** What a quality level means for an image (SSD-1B's own size; NORMAL adds the 2x upscaler). */
+internal fun imageDetail(q: Quality) = if (q.upscale) "גודל SSD-1B, עם הגדלה פי 2 (אם הגודל מתאים למגדיל)" else "הגודל של SSD-1B, בלי הגדלה"
 
 /** Longest side of a picked start image after decoding. */
 private const val MAX_IMAGE_SIDE = 1280

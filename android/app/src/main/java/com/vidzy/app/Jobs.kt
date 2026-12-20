@@ -273,14 +273,24 @@ object Jobs {
      * instead of after a 20-minute run (see WanSelfTest).
      */
     private fun wanSelfTest(ctx: Context, spec: ModelSpec, run: Run) {
-        val key = "${BuildConfig.VERSION_CODE}:${if (Prefs.gpuExperimental) "gpu" else "cpu"}"
+        val gpu = Prefs.gpuExperimental && com.vidzy.app.engine.Gpu.failedThisSession == null
+        val key = "${BuildConfig.VERSION_CODE}:${if (gpu) "gpu" else "cpu"}"
         if (Prefs.wanSelfTestPassed == key) return
-        val r = wanFor(ctx, spec).selfTest(WanSelfTest.reference(ctx), run, cancelCheck()) { p ->
+        fun test() = wanFor(ctx, spec).selfTest(WanSelfTest.reference(ctx), run, cancelCheck()) { p ->
             update(JobState(JobKind.GENERATE, p.step, p.fraction, "בדיקת תקינות של המנוע · " + p.detail, model = spec.id))
         }
+        var r = test()
         L.i("wan", "self-test: ${r.summary()}", run.id)
+        if (!r.ok && Prefs.gpuExperimental && com.vidzy.app.engine.Gpu.failedThisSession == null) {
+            // The GPU is the likeliest culprit: stop using it and check the CPU instead.
+            L.w("gpu", "self-test failed on the GPU, trying the CPU", run.id)
+            com.vidzy.app.engine.Gpu.markFailed("self-test: ${r.summary()}")
+            r = test()
+            L.i("wan", "self-test on the CPU: ${r.summary()}", run.id)
+            if (r.ok) { message = "ה-GPU הניסיוני יצר תמונה שגויה, אז היצירה ממשיכה על ה-CPU."; Prefs.saveWanSelfTestPassed("${BuildConfig.VERSION_CODE}:cpu"); return }
+        }
         if (!r.ok) throw IllegalStateException("בדיקת התקינות של Wan נכשלה: המנוע מייצר תמונה שגויה בטלפון הזה (${r.summary()}). " +
-            (if (Prefs.gpuExperimental) "כדאי לכבות את ה-GPU הניסיוני בהגדרות ולנסות שוב." else "הפרטים במסך דוחות."))
+            "הפרטים במסך דוחות. כדאי להעתיק את הדוח ולשלוח אותו.")
         Prefs.saveWanSelfTestPassed(key)
     }
 

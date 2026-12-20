@@ -96,6 +96,21 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
     }
 
     fun generate(req: WanRequest, run: Run, out: File, checkCancel: () -> Unit, onProgress: (Neodragon.Progress) -> Unit): GenResult {
+        val frames = frames(req, run, checkCancel, onProgress)
+        return encode(req.preset, frames, run, out, onProgress)
+    }
+
+    /**
+     * A tiny fixed run (128×128, 5 frames, 4 steps) compared with frames this engine made on a
+     * server (see [WanSelfTest]). Catches an engine that turns out noise on this phone (wrong math
+     * kernels, a GPU driver) in about a minute, before a 20-minute run.
+     */
+    fun selfTest(ref: WanSelfTest.Reference, run: Run, checkCancel: () -> Unit, onProgress: (Neodragon.Progress) -> Unit): WanSelfTest.Result {
+        val frames = frames(WanRequest(ref.prompt, ref.seed, WanSelfTest.PRESET), run, checkCancel, onProgress)
+        return run.stage("בדיקת תקינות: השוואה") { WanSelfTest.compare(ref, frames.toList(), WanSelfTest.PRESET.width, WanSelfTest.PRESET.height) }
+    }
+
+    private fun frames(req: WanRequest, run: Run, checkCancel: () -> Unit, onProgress: (Neodragon.Progress) -> Unit): Array<ByteArray> {
         val p = req.preset
         val threads = threadsFor(Runtime.getRuntime().availableProcessors(), p.threads)
         var (h, gpu) = run.stage("הכנת המנוע") { contextFor(p.fullVae, threads, run) }
@@ -180,6 +195,10 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
             throw IllegalStateException("Wan החזיר פריים בגודל לא צפוי (${it.size} בתים במקום $need)")
         }
 
+        return frames
+    }
+
+    private fun encode(p: WanPreset, frames: Array<ByteArray>, run: Run, out: File, onProgress: (Neodragon.Progress) -> Unit): GenResult {
         onProgress(Neodragon.Progress("save", 0f, ""))
         var poster: Bitmap? = null
         run.stage("שמירת MP4") {

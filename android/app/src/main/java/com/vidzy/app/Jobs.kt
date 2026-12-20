@@ -1,5 +1,8 @@
 package com.vidzy.app
 
+import com.vidzy.app.engine.WanSelfTest
+import com.vidzy.app.log.Run
+
 import com.vidzy.app.engine.VideoLibrary
 
 import android.content.Context
@@ -216,6 +219,7 @@ object Jobs {
         val (rec, res) = Runs.track("generate", spec.id, params) { run ->
             withContext(Dispatchers.Default) {
                 engine?.close(); engine = null; enginePack = null  // the NPU graphs are not needed meanwhile
+                if (spec.id == Models.WAN21.id) wanSelfTest(ctx, spec, run)
                 wanFor(ctx, spec).generate(WanRequest(prompt, seed, preset), run, videoFile(ctx, run.id), cancelCheck()) { p ->
                     update(JobState(JobKind.GENERATE, p.step, p.fraction, p.detail, model = spec.id))
                 }
@@ -261,6 +265,23 @@ object Jobs {
             // The engine's own Hebrew message says what to do (no NPU, missing file, ...).
             else -> rec.error?.substringAfter(": ")?.takeIf { it.any { c -> c in '\u0590'..'\u05FF' } } ?: friendly(rec)
         }
+    }
+
+    /**
+     * Once per app version (and per CPU/GPU choice): a one-minute known-answer run before the first
+     * Wan 2.1 video, so an engine that makes noise on this phone stops here with a clear message
+     * instead of after a 20-minute run (see WanSelfTest).
+     */
+    private fun wanSelfTest(ctx: Context, spec: ModelSpec, run: Run) {
+        val key = "${BuildConfig.VERSION_CODE}:${if (Prefs.gpuExperimental) "gpu" else "cpu"}"
+        if (Prefs.wanSelfTestPassed == key) return
+        val r = wanFor(ctx, spec).selfTest(WanSelfTest.reference(ctx), run, cancelCheck()) { p ->
+            update(JobState(JobKind.GENERATE, p.step, p.fraction, "בדיקת תקינות של המנוע · " + p.detail, model = spec.id))
+        }
+        L.i("wan", "self-test: ${r.summary()}", run.id)
+        if (!r.ok) throw IllegalStateException("בדיקת התקינות של Wan נכשלה: המנוע מייצר תמונה שגויה בטלפון הזה (${r.summary()}). " +
+            (if (Prefs.gpuExperimental) "כדאי לכבות את ה-GPU הניסיוני בהגדרות ולנסות שוב." else "הפרטים במסך דוחות."))
+        Prefs.saveWanSelfTestPassed(key)
     }
 
     /** Out of memory: close every loaded graph so the app stays alive, and say so plainly. */

@@ -43,7 +43,10 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
         const val PROMPT_MODIFIER = ", cinematic, realistic textures, high detail, natural colours"
         val STAGE_BIN = arrayOf("mmdit_s0fs", "mmdit_s1fs", "mmdit_s2fs")
         const val FPS = 24
-        const val MAX_COOL_MS = 5 * 60_000L
+        /** How long to wait for a cool-down before going on at a reduced pace (never a stop for that alone). */
+        const val MAX_COOL_MS = 3 * 60_000L
+        /** At the reduced pace: the pause before each MMDiT unit while the phone is still hot. */
+        const val SLOW_PAUSE_MS = 30_000L
 
         /** Steps shown on the progress screen, in order. */
         val STEPS = listOf("text" to "מקודדי טקסט", "frame" to "פריים ראשון", "vae" to "קידוד הפריים",
@@ -57,12 +60,20 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
 
     data class Progress(val step: String, val fraction: Float, val detail: String)
 
-    private fun thermalGate(run: Run, checkCancel: () -> Unit, onProgress: (Progress) -> Unit, step: String, fraction: Float) =
-        HeatGate.check(run, checkCancel, MAX_COOL_MS) { msg -> onProgress(Progress(step, fraction, msg)) }
+    /** Whether this run goes on at a reduced pace (it did not cool down in [MAX_COOL_MS]). */
+    private var slow = false
+
+    /** NPU limits: pause only near real throttling; a long wait slows the run down instead of stopping it. */
+    private fun thermalGate(run: Run, checkCancel: () -> Unit, onProgress: (Progress) -> Unit, step: String, fraction: Float) {
+        slow = HeatGate.gate(run, checkCancel, ThermalGuard.NPU, MAX_COOL_MS, slowOnTimeout = true,
+            slowPauseMs = SLOW_PAUSE_MS, slow = slow) { msg -> onProgress(Progress(step, fraction, msg)) }
+    }
 
     fun generate(req: GenRequest, run: Run, out: File, checkCancel: () -> Unit, onProgress: (Progress) -> Unit): GenResult {
         AppAssets.load(packDir)
         VideoStructure.load(packDir)
+        slow = false
+        cache.cycle = emptyList()
         val numStages = VideoStructure.numStages
         val startUnit = VideoStructure.startUnit
         val numUnits = VideoStructure.numUnits
@@ -161,6 +172,9 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
 
         // ---- 4. autoregressive loop -------------------------------------------------------
         val totalCalls = (numUnits - startUnit) * numStages
+        // The stage graphs run in a fixed cycle (s0, s1, s2, s0, ...): tell the cache, so when not all
+        // three fit it closes the one needed last, not the one needed next.
+        cache.cycle = STAGE_BIN.toList()
         var call = (firstUnit - startUnit) * numStages
         for (unit in firstUnit until numUnits) {
             checkCancel()
@@ -190,6 +204,7 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
                     pooled, context, t5mask, history.map { Checkpoint.Lat.of(it) }, Checkpoint.Lat.of(noise), rng))
             }
         }
+        cache.cycle = emptyList()
         for (n in STAGE_BIN) cache.release(n, keepIfRoom = true)
         checkCancel()
 

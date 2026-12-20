@@ -156,11 +156,21 @@ object Jobs {
         return engine!!
     }
 
-    /** Frees loaded graphs when the app is idle and Android asks for memory back. */
-    fun trim(level: Int) {
-        if (busy) return
-        if (engine != null || wan.isNotEmpty()) L.i("job", "trim memory (level $level): closing loaded models")
-        closeAll()
+    /**
+     * Android asks for memory back. Idle: close every loaded model ([evictIdle]). During a run:
+     * close only the Neodragon graphs kept for later (the one running stays); they load again
+     * when needed. Off the main thread: a close can wait for a graph that is loading.
+     */
+    fun trim(level: Int, evictIdle: Boolean) {
+        if (!busy) {
+            if (!evictIdle) return
+            if (engine != null || wan.isNotEmpty()) L.i("job", "trim memory (level $level): closing loaded models")
+            closeAll()
+            return
+        }
+        val e = engine ?: return
+        Thread({ runCatching { e.cache.trim("onTrimMemory level $level") }.onFailure { L.w("job", "trim failed: ${it.message}") } },
+            "vidzy-trim").start()
     }
 
     private fun videoFile(ctx: Context, runId: String) = File(ctx.filesDir, "videos/$runId.mp4")

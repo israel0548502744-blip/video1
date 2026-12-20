@@ -80,7 +80,8 @@ object QnnNative {
 /**
  * Runs raw QNN context binaries (`<graph>_v79.bin`, as published at
  * huggingface.co/AbrahamPJ/neodragon-npu-s25u) in-process, with no converted pack. Graphs open on
- * demand and stay resident while memory allows, like [GraphCache]; every load is a timed stage.
+ * demand and stay loaded while [GraphKeep] allows; every load is a timed stage, and every keep or
+ * close decision is logged with the sizes it was based on.
  */
 class QnnDirectCache(private val ctx: Context, private val dir: File) : NpuGraphs {
     companion object {
@@ -88,12 +89,22 @@ class QnnDirectCache(private val ctx: Context, private val dir: File) : NpuGraph
         fun binName(graph: String) = graph + SUFFIX
     }
 
-    private class Open(val handle: Long, val spec: GraphSpec)
+    private class Open(val handle: Long, val spec: GraphSpec, val mb: Long)
+    /** Least recently used first. */
     private val open = LinkedHashMap<String, Open>()
+    /** Graphs executing right now: never closed under the caller (onTrimMemory comes from another thread). */
+    private val inUse = HashSet<String>()
+    /** What each graph's last load took from free RAM (MB). */
+    private val measured = HashMap<String, Long>()
     val loads = HashMap<String, Int>()
+    @Volatile override var cycle: List<String> = emptyList()
 
     private fun file(name: String) = File(dir, binName(name))
     override fun has(name: String) = file(name).length() > 0
+
+    private fun openMb() = open.values.sumOf { it.mb }
+    private fun memFields(extra: Map<String, Any?> = emptyMap()) = mapOf("avail_mb" to Mem.availMb(), "low" to Mem.lowMemory(),
+        "margin_mb" to GraphKeep.MARGIN_MB, "open" to open.keys.joinToString(","), "open_mb" to openMb(), "rss_mb" to Mem.rssMb()) + extra
 
     @Synchronized
     private fun get(name: String, run: Run?): Open {
@@ -102,20 +113,19 @@ class QnnDirectCache(private val ctx: Context, private val dir: File) : NpuGraph
         val f = file(name)
         if (!f.exists()) throw IllegalStateException("חסר הקובץ ${f.name}. אפשר להשלים את ההורדה במסך המודלים")
         val binMb = f.length() shr 20
-        // Close the least recently used graphs first. The binary is mmapped and copied into the
-        // NPU's memory, so a load needs about its own size free.
-        while (open.isNotEmpty() && Mem.availMb() - binMb < GraphCache.MIN_FREE_MB) {
-            val (victim, g) = open.entries.first()
-            L.i("qnn", "closing $victim to make room for $name (${binMb} MB, ${Mem.availMb()} MB free)")
-            QnnNative.free(g.handle); open.remove(victim)
-        }
+        val needMb = GraphKeep.needMb(binMb, measured[name])
+        makeRoom(name, needMb, run)
         val load = {
+            val av0 = Mem.availMb()
             val t0 = System.nanoTime()
             val h = QnnNative.load(f.absolutePath)
             if (h == 0L) throw IllegalStateException("טעינת $name ל-NPU נכשלה: ${QnnNative.lastError().take(200)}")
             val ms = (System.nanoTime() - t0) / 1_000_000
-            L.i("qnn", "loaded $name on NPU in $ms ms", run?.id, mapOf("bin_mb" to binMb, "avail_mb" to Mem.availMb(), "rss_mb" to Mem.rssMb()))
-            Open(h, QnnNative.parseDescribe(name, f.name, QnnNative.describe(h)))
+            val av1 = Mem.availMb()
+            val took = (av0 - av1).coerceAtLeast(0)
+            measured[name] = took
+            L.i("qnn", "loaded $name on NPU in $ms ms", run?.id, memFields(mapOf("bin_mb" to binMb, "took_mb" to took)))
+            Open(h, QnnNative.parseDescribe(name, f.name, QnnNative.describe(h)), maxOf(binMb, took))
         }
         val n = (loads[name] ?: 0) + 1
         loads[name] = n
@@ -124,30 +134,72 @@ class QnnDirectCache(private val ctx: Context, private val dir: File) : NpuGraph
         return g
     }
 
+    /** Closes kept graphs until [needMb] fits above the margin (or nothing is left to close). */
+    private fun makeRoom(name: String, needMb: Long, run: Run?) {
+        if (open.isEmpty()) return
+        if (GraphKeep.fits(Mem.availMb(), Mem.lowMemory(), needMb)) {
+            L.i("qnn", "keep: ${open.keys} stay loaded, $name ($needMb MB) fits", run?.id, memFields(mapOf("need_mb" to needMb)))
+            return
+        }
+        for (victim in GraphKeep.victims(open.keys.toList(), name, cycle)) {
+            if (victim in inUse) continue
+            val avail = Mem.availMb(); val low = Mem.lowMemory()
+            if (GraphKeep.fits(avail, low, needMb)) break
+            val g = open.remove(victim) ?: continue
+            QnnNative.free(g.handle)
+            L.i("qnn", "free: closing $victim (${g.mb} MB) to load $name ($needMb MB)", run?.id,
+                memFields(mapOf("need_mb" to needMb, "avail_before_mb" to avail, "freed" to victim, "freed_mb" to g.mb)))
+        }
+        if (!GraphKeep.fits(Mem.availMb(), Mem.lowMemory(), needMb))
+            L.w("qnn", "loading $name ($needMb MB) below the margin: nothing left to close", run?.id, memFields(mapOf("need_mb" to needMb)))
+    }
+
     override fun spec(name: String, run: Run?) = get(name, run).spec
 
     override fun run(name: String, inputs: Map<String, FloatArray>, run: Run?): Map<String, FloatArray> {
-        val g = get(name, run)
-        // The runner wants exactly the graph's inputs: extra ones are dropped (and logged), a
-        // missing one is an error before anything reaches the NPU.
-        val want = g.spec.inputs.map { it.name }
-        val missing = want - inputs.keys
-        if (missing.isNotEmpty()) throw IllegalStateException("$name: חסרים קלטים $missing")
-        val extra = inputs.keys - want.toSet()
-        if (extra.isNotEmpty()) L.w("qnn", "$name: ignored inputs $extra")
-        val t0 = System.nanoTime()
-        val out = QnnNative.execute(g.handle, want.toTypedArray(), Array(want.size) { inputs.getValue(want[it]) })
-            ?: throw IllegalStateException("הרצת $name ב-NPU נכשלה: ${QnnNative.lastError().take(200)}")
-        L.t("qnn", "exec $name ${(System.nanoTime() - t0) / 1_000_000} ms", run?.id)
-        val names = g.spec.outputs.map { it.name }
-        synchronized(this) { open.remove(name)?.let { open[name] = it } }
-        return LinkedHashMap<String, FloatArray>().apply { names.forEachIndexed { i, n -> put(n, out[i]) } }
+        val g = synchronized(this) { get(name, run).also { inUse += name } }
+        try {
+            // The runner wants exactly the graph's inputs: extra ones are dropped (and logged), a
+            // missing one is an error before anything reaches the NPU.
+            val want = g.spec.inputs.map { it.name }
+            val missing = want - inputs.keys
+            if (missing.isNotEmpty()) throw IllegalStateException("$name: חסרים קלטים $missing")
+            val extra = inputs.keys - want.toSet()
+            if (extra.isNotEmpty()) L.w("qnn", "$name: ignored inputs $extra")
+            val t0 = System.nanoTime()
+            val out = QnnNative.execute(g.handle, want.toTypedArray(), Array(want.size) { inputs.getValue(want[it]) })
+                ?: throw IllegalStateException("הרצת $name ב-NPU נכשלה: ${QnnNative.lastError().take(200)}")
+            L.t("qnn", "exec $name ${(System.nanoTime() - t0) / 1_000_000} ms", run?.id)
+            val names = g.spec.outputs.map { it.name }
+            return LinkedHashMap<String, FloatArray>().apply { names.forEachIndexed { i, n -> put(n, out[i]) } }
+        } finally {
+            synchronized(this) { inUse -= name; open.remove(name)?.let { open[name] = it } }
+        }
     }
 
     @Synchronized
     override fun release(name: String, keepIfRoom: Boolean) {
-        if (keepIfRoom && Mem.availMb() > GraphCache.KEEP_FREE_MB) return
-        open.remove(name)?.let { QnnNative.free(it.handle); L.d("qnn", "closed $name") }
+        val g = open[name] ?: return
+        val avail = Mem.availMb(); val low = Mem.lowMemory()
+        if (keepIfRoom && GraphKeep.keepAfterUse(avail, low)) {
+            L.d("qnn", "keep: $name (${g.mb} MB) stays loaded after use", extra = memFields())
+            return
+        }
+        if (name in inUse) return
+        open.remove(name)
+        QnnNative.free(g.handle)
+        L.i("qnn", "free: closed $name (${g.mb} MB) after use" + if (keepIfRoom) " (not enough free RAM to keep it)" else "",
+            extra = memFields(mapOf("avail_before_mb" to avail)))
+    }
+
+    @Synchronized
+    override fun trim(why: String): Int {
+        val victims = open.keys.filter { it !in inUse }
+        if (victims.isEmpty()) return 0
+        val mb = victims.sumOf { open.getValue(it).mb }
+        for (v in victims) open.remove(v)?.let { runCatching { QnnNative.free(it.handle) } }
+        L.i("qnn", "free: $why, closed ${victims.size} kept graphs ($mb MB): $victims", extra = memFields())
+        return victims.size
     }
 
     @Synchronized

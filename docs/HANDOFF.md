@@ -217,6 +217,21 @@ keeps graphs loaded while there is room (MIN_FREE_MB 1300 before a load, KEEP_FR
 keep a released graph) and closes the least recently used. The first-frame graphs (SSD-1B) are
 always closed before the MMDiT. Peak memory per stage is in every run report.
 
+Raw QNN runner (`QnnDirectCache`, the path apk-14 ran on the S25 Ultra), changed 2026-12-20, NOT
+run on the phone yet: before every load, `GraphKeep.fits` needs free RAM minus the graph's size
+(file size, or what its last load really took if more) >= 1536 MB and no `lowMemory`; otherwise
+kept graphs close one at a time (other graphs first, then the MMDiT stage needed last in the
+s0, s1, s2 cycle; plain LRU closed the one needed next). Every keep/free decision is logged
+(`qnn` area, with avail/need/open MB). onTrimMemory (RUNNING_LOW/CRITICAL, BACKGROUND+) during
+a run closes the kept graphs except the one executing. Native load drops the binary's page
+cache after the context exists (posix_fadvise DONTNEED); execute dequantizes straight into the
+Java arrays.
+
+Heat (Neodragon only, `ThermalGuard.NPU`): pause at status SEVERE or headroom 1.0 (battery 45 °C,
+43 °C charging, as a safety net only); resume below SEVERE, 0.95 and 42 °C. If it does not cool in
+3 minutes, the run goes on at a reduced pace (30 s pause before each MMDiT unit while still hot);
+only CRITICAL stops it. Wan and FastWan keep `ThermalGuard.DEFAULT` and the 5-minute stop.
+
 ## Licensing
 
 - Neodragon weights: research license (Qualcomm). Private builds only, no store release.

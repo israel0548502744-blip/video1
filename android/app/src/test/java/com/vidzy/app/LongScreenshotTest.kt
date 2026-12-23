@@ -1,6 +1,7 @@
 package com.vidzy.app
 
 import android.content.Context
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -43,7 +44,7 @@ class LongScreenshotTest {
         C.dark = dark
         captureRoboImage("build/screenshots/$name.png") {
             CompositionLocalProvider(LocalInspectionMode provides true) {
-                VidzyTheme(dark = dark, animations = false) { Box(Modifier.fillMaxSize()) { content() } }
+                VidzyTheme(dark = dark, animations = false) { Box(Modifier.fillMaxSize().background(C.Bg)) { content() } }
             }
         }
     }

@@ -285,6 +285,25 @@ Gallery > "עריכה" opens the editor on a video. Every edit makes a new file;
 - Not verified on a phone: everything in `Media.kt`, `PostModels.kt`, `PostJobs.kt`. No RIFE or
   Real-ESRGAN file exists yet, so those paths ran only with stand-in models in the tests.
 
+## Long videos (package `longvideo`, screen `ui/LongScreen.kt`, tab "ארוך")
+
+10 or 20 seconds from Neodragon, 2 seconds at a time. NOT run on a phone yet.
+- Flow: idea (Hebrew) > the user copies `StoryAi.message` to any AI and pastes the answer back > check the
+  story > `StoryQueue` makes the parts > `Remux` joins them > the gallery tab. The app calls no AI itself.
+- Prompt of a part = the fixed SCENE + the part's own action (`StoryAi.prompt`, at most 50 words; the scene is cut first).
+- Each part after the first gives `GenRequest.image` the last picture of the part before (512x320, before
+  enlarging, kept as PNG), so SSD-1B is skipped; frame 0 repeats it and is left out. 5 parts = 241 frames, 10 = 481.
+- Against drift (`Chain.kt`): the join is matched in colour, the part leans 25% back to the video's first
+  picture, and the picture given to the model is sharpened when it lost detail. Tuned on a made-up model, not on Neodragon.
+- "חיבור חלק" (off by default): also hands over the previous part's last 2 units as history (`GenRequest.prior`),
+  so the motion goes on; 32 new frames per part, 7 / 15 parts.
+- Files: `files/long/<id>/`: story.json, partN.mp4, partN.png, first.png, joined.mp4. Saved after every part. Critical heat: waits up to
+  15 minutes and tries the part again (3 times). Memory: closes the models and tries once more.
+- Touched in `Neodragon.kt`: GenRequest (text, prior, tap), `TextCond`, `FrameTap`, `encodeText` moved out of `generate`,
+  `encodeTexts`, three lines in `generate` (cond, prior, tap.units), the decode loop, `decodeVideo(tap)`.
+- First things to check on the phone: does the join copy work (log area `long`: "copied" or "encoded again"),
+  how many graph loads a second part needs, and how the picture holds up by part 5.
+
 ## Reading a CI run without the artifact
 
 `tools/ci/report.py` prints the test count, failures and small gray copies of the screenshots into the

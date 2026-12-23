@@ -14,7 +14,7 @@ import com.vidzy.app.ui.AppRoot
 import com.vidzy.app.ui.VidzyTheme
 
 /** The tabs, and screens opened from them. */
-enum class Tab(val he: String) { CREATE("יצירה"), LONG("סרט ארוך"), VIDEOS("גלריה"), MODELS("מודלים"), BENCH("מדידה"), REPORTS("דוחות") }
+enum class Tab(val he: String) { CREATE("יצירה"), LONG("ארוך"), VIDEOS("גלריה"), MODELS("מודלים"), BENCH("מדידה"), REPORTS("דוחות") }
 
 object Nav {
     var tab by mutableStateOf(Tab.CREATE)

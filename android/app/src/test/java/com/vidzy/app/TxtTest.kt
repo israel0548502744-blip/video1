@@ -43,4 +43,10 @@ class TxtTest {
         assertTrue(Txt.whyFailed(RuntimeException("x", SecurityException("denied"))).contains("הרשאה"))
         assertTrue(Txt.whyFailed(IllegalStateException("boom")).contains("דוחות"))
     }
+
+    @Test fun longPromptsAreCutBetweenWords() {
+        assertEquals("a red fox", Txt.short(" a red fox ", 20))
+        assertEquals("a lighthouse on a…", Txt.short("a lighthouse on a cliff in a storm", 21))
+        assertEquals("aaaaaaaaaa…", Txt.short("a".repeat(30), 10))
+    }
 }

@@ -124,7 +124,8 @@ fun CreateScreen() {
             NavRow(Icons.Rounded.Download, "המודל עוד לא מותקן", "${Fmt.ltr(spec.title)}: הורדה במסך המודלים") { Nav.go(Tab.MODELS) }
         }
 
-        LabEntryRow()  // LAB
+        // LAB: out of the way while a video is made, so its progress and live preview are on screen.
+        if (Jobs.active?.kind != JobKind.GENERATE || com.vidzy.app.lab.Lab.running != null) LabEntryRow()
         ChargingWarning()
 
         val running = Jobs.active

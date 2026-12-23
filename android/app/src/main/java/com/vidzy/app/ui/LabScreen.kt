@@ -310,9 +310,9 @@ private fun PastRow(c: Comparison) {
         val first = c.items.firstNotNullOfOrNull { Lab.resultFile(LocalContext.current, it) }
         if (first != null) { Thumb(first); Spacer(Modifier.width(12.dp)) }
         Column(Modifier.weight(1f)) {
-            Text(c.prompt, color = C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(Txt.short(c.prompt, 50), color = C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Text(Fmt.date(c.created) + " · $ok מתוך ${c.items.size} הצליחו", color = C.Sub, fontSize = 12.sp)
+            c.winner?.let { Text("הכי טוב: ${labName(it)}", color = C.Text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold) }
         }
-        c.winner?.let { Chip(labName(it), strong = true) }
     }
 }

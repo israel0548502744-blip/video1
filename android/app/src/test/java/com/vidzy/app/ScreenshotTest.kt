@@ -130,6 +130,9 @@ class ScreenshotTest {
         v("r1218-0910", "חתול כתום ישן על אדן חלון בשמש של בוקר, מצלמה מתקרבת לאט", "wan21_1_3b")
         v("r1217-2200", "a red fox running through fresh snow at golden hour", "wan21_1_3b", bench = true)
         v("r1216-1500", null, "neodragon")
+        com.vidzy.app.post.PostMeta.write(java.io.File(dir, "r1218-1200.mp4").apply { writeBytes(ByteArray(3_400_000)) },
+            "a lighthouse on a cliff in a storm, big waves crashing on the rocks, dramatic light and slow camera",
+            "neodragon", com.vidzy.app.post.PostMeta("בומרנג · לטיקטוק", "r1216-1500.mp4", 0))
         java.io.File(dir, "r1219-0800.png").apply {
             val b = android.graphics.Bitmap.createBitmap(64, 40, android.graphics.Bitmap.Config.ARGB_8888)
             b.eraseColor(android.graphics.Color.GRAY)

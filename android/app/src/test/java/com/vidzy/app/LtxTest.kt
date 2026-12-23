@@ -18,9 +18,15 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import java.util.Random
 
-/** LTX-Video's math, wiring and version check. Reference numbers: tools/ltx/reference.py. */
+/** LTX-Video's math, wiring and version check. Reference numbers: tools/ltx/reference.py.
+ *  Robolectric: the statistics file is read with Android's org.json. */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class LtxTest {
     private val short = LtxShape(768, 512, 25)
     private val long = LtxShape(512, 320, 121, vaeFrames = 25)

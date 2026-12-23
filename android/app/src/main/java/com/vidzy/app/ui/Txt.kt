@@ -7,6 +7,17 @@ object Txt {
     /** True when the text has Hebrew letters (the models understand English only). */
     fun hasHebrew(s: String) = hebrew.containsMatchIn(s)
 
+    /**
+     * At most [max] characters, cut between words. For English prompts on the Hebrew screens: Compose's
+     * own ellipsis cuts letters off the edge of a left-to-right line that is aligned to the right.
+     */
+    fun short(s: String, max: Int): String {
+        val t = s.trim()
+        if (t.length <= max) return t
+        val cut = t.take(max)
+        return (cut.substringBeforeLast(' ').takeIf { it.length > max / 2 } ?: cut).trimEnd(' ', ',', '.') + "…"
+    }
+
     // Runs that the bidi algorithm turns around inside a Hebrew line:
     // "480×832" shows as "832×480", "80% / 79%" as "79% / 80%", "16 fps" as "fps 16".
     private const val NUM = """\d+(?:[.,]\d+)*%?"""

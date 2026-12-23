@@ -140,7 +140,7 @@ fun JobCard(modifier: Modifier = Modifier) {
 @Composable
 fun ElapsedText(since: Long) {
     val now = rememberNow()
-    Text("זמן: " + Fmt.ltr(Fmt.ms((now - since).coerceAtLeast(0))), color = C.Faint, fontSize = 12.sp)
+    Text("זמן: " + Fmt.ms((now - since).coerceAtLeast(0)), color = C.Faint, fontSize = 12.sp)
 }
 
 @Composable

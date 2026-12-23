@@ -17,8 +17,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.vidzy.app.Jobs
@@ -35,7 +35,8 @@ fun VideosScreen() {
     val ctx = LocalContext.current
     Editor.open?.let { v -> EditorScreen(v) { Editor.open = null }; return }  // post-export: the editor covers the list
     var tick by remember { mutableIntStateOf(0) }
-    val items by produceState<List<VideoLibrary.Item>?>(null, tick, Runs.tick.intValue, Jobs.active == null) {
+    val still = LocalInspectionMode.current  // screenshots: one frame, so the list has to be there at once
+    val items by produceState<List<VideoLibrary.Item>?>(if (still) VideoLibrary.list(ctx, Runs.all()) else null, tick, Runs.tick.intValue, Jobs.active == null) {
         value = withContext(Dispatchers.IO) { VideoLibrary.list(ctx, Runs.all()) }
     }
     var confirm by remember { mutableStateOf<VideoLibrary.Item?>(null) }
@@ -97,9 +98,9 @@ private fun VideoCard(v: VideoLibrary.Item, onDelete: () -> Unit) {
             Thumb(v.file, 84.dp)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                Text(v.prompt ?: if (v.bench) "סרטון מדידה" else if (v.isImage) "תמונה בלי תיאור" else "סרטון בלי תיאור",
+                Text(v.prompt?.let { Txt.short(it, 80) } ?: if (v.bench) "סרטון מדידה" else if (v.isImage) "תמונה בלי תיאור" else "סרטון בלי תיאור",
                     color = if (v.prompt != null) C.Text else C.Sub, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
-                    maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    maxLines = 4)
                 Spacer(Modifier.height(4.dp))
                 Text(Fmt.date(v.created) + (edit?.let { " · $it" } ?: ""), color = C.Sub, fontSize = 12.sp, maxLines = 2)
             }

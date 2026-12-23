@@ -341,18 +341,20 @@ fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, onSelect:
         Modifier.fillMaxWidth().clip(CircleShape).background(C.Sink).border(1.dp, C.Stroke, CircleShape).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        // Four or more: smaller letters, and a long name ("Neodragon") gets more room than a short one.
+        val many = options.size > 3
         for (o in options) {
             val sel = o == selected
             val textColor by animateColorAsState(if (sel) C.OnPrimary else C.Sub, label = "seg")
             Box(
-                Modifier.weight(1f).height(40.dp).clip(CircleShape)
+                Modifier.weight(if (many) label(o).length.coerceIn(6, 12).toFloat() else 1f).height(40.dp).clip(CircleShape)
                     .then(if (sel) Modifier.background(C.Text) else Modifier)
                     .selectable(sel, role = Role.Tab) { onSelect(o) },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label(o), color = textColor, fontSize = 13.sp,
+                Text(label(o), color = textColor, fontSize = if (many) 12.sp else 13.sp,
                     fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 4.dp))
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = if (many) 2.dp else 4.dp))
             }
         }
     }

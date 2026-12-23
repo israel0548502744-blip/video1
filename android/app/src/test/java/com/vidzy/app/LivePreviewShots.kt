@@ -22,10 +22,10 @@ import org.robolectric.annotation.GraphicsMode
 import java.io.File
 import java.util.Random
 
-/** The create screen with a live preview, for reviewing the look (like ScreenshotTest). */
+/** The create screen with a live preview, for reviewing the look (like ScreenshotTest). Tall, so the whole progress card is in the picture. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [34], qualifiers = "w360dp-h780dp-xxhdpi")
+@Config(sdk = [34], qualifiers = "w360dp-h1250dp-xxhdpi")
 class LivePreviewShots {
     private fun shot(name: String, dark: Boolean = true) {
         C.dark = dark

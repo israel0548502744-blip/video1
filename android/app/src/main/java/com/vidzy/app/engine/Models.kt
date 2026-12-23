@@ -11,6 +11,8 @@ enum class Availability(val he: String) {
     DOWNLOAD("אפשר להוריד"),
     WAITING_ACCESS("ממתין לגישה"),
     NEEDS_CONVERSION("דורש המרה, עוד לא זמין"),
+    /** The app's side is written; files or a real run are still missing (NewModels.kt). */
+    PREPARING("בהכנה, עוד לא זמין"),
 }
 
 data class RemoteFile(val name: String, val url: String, val size: Long, val sha256: String)
@@ -40,6 +42,8 @@ data class ModelSpec(
     val files: List<RemoteFile> = emptyList(),
     val presets: List<WanPreset> = emptyList(),
     val fps: Int = 16,
+    /** What the license asks to pass on to the user, in Hebrew; empty when nothing beyond [license]. */
+    val terms: String = "",
 ) {
     val totalBytes get() = files.sumOf { it.size }
 
@@ -257,8 +261,8 @@ object Models {
         license = "BSD-3-Clause-Clear (קוד); כרטיס המודל: מחקר בלבד",
     )
 
-    val all = listOf(WAN21, WAN22_5B, WAN21_RCM, NEODRAGON, FASTWAN, MOBILEWAN)
+    val all = listOf(WAN21, WAN22_5B, WAN21_RCM, NEODRAGON, FASTWAN) + NewModels.all /* LTX, image edit */ + MOBILEWAN
     /** Models the create screen offers. */
-    val creatable = listOf(WAN21, WAN22_5B, NEODRAGON, FASTWAN)
+    val creatable get() = listOf(WAN21, WAN22_5B, NEODRAGON, FASTWAN) + NewModels.creatable /* LTX, image edit: only once downloadable */
     fun byId(id: String) = all.firstOrNull { it.id == id }
 }

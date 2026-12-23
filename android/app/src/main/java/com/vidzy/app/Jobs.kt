@@ -303,6 +303,56 @@ object Jobs {
         }
     }
 
+    // ---- LTX-Video and image edit (NewModels.kt) -------------------------------------------------
+
+    /** Runs a model whose engine lives for one run only, and shows its result. */
+    private fun <T : Any> launchOnce(ctx: Context, spec: ModelSpec, prompt: String, params: Map<String, Any?>,
+                                     show: (T) -> File, body: (Run) -> T) = launch(ctx, JobKind.GENERATE) {
+        val (rec, res) = Runs.track("generate", spec.id, params + ("prompt" to Prefs.promptForLog(prompt))) { run ->
+            withContext(Dispatchers.Default) {
+                closeAll()  // the other engines' graphs and native contexts are not needed meanwhile
+                if (Packs.state(ctx, spec.id) !is Packs.State.Ready) throw IllegalStateException("המודל ${spec.title} לא מותקן. אפשר להוריד אותו במסך המודלים")
+                body(run)
+            }
+        }
+        lastRun = rec
+        res?.let { VideoLibrary.writeMeta(show(it), prompt, spec.id) }
+        afterFailure(rec)
+        if (res == null) message = when (rec.status) {
+            Status.THERMAL -> rec.error?.substringAfter(": ") ?: rec.status.he
+            Status.CANCELLED -> "היצירה בוטלה"
+            // The engine's own Hebrew message says what to do (no NPU, missing file, ...).
+            else -> rec.error?.takeIf { !it.startsWith("OutOfMemoryError") }?.substringAfter(": ")?.takeIf { com.vidzy.app.ui.Txt.hasHebrew(it) } ?: friendly(rec)
+        }
+    }
+
+    /** LTX-Video on the NPU: from text, or from a start picture when [image] is given. */
+    fun generateLtx(ctx: Context, spec: ModelSpec, prompt: String, seed: Long, image: Bitmap?) {
+        val v = com.vidzy.app.engine.NewModels.ltxVariant(spec.id) ?: return
+        val params = mapOf("seed" to seed, "size" to "${v.shape.width}x${v.shape.height}", "frames" to v.shape.frames, "steps" to 8,
+            "mode" to if (image != null) "image" else "text")
+        launchOnce<GenResult>(ctx, spec, prompt, params, { lastVideo = it; lastImage = null; it.video }) { run ->
+            com.vidzy.app.engine.LtxEngine(ctx, Packs.dir(ctx, spec.id), v).use { e ->
+                e.generate(prompt, seed, image, run, videoFile(ctx, run.id), cancelCheck()) { p ->
+                    update(JobState(JobKind.GENERATE, p.step, p.fraction, p.detail, model = spec.id))
+                }
+            }
+        }
+    }
+
+    /** InstructPix2Pix on the NPU: changes [image] by a written instruction. */
+    fun editImage(ctx: Context, instruction: String, seed: Long, image: Bitmap, keepPicture: Float) {
+        val spec = com.vidzy.app.engine.NewModels.EDIT
+        val params = mapOf("seed" to seed, "mode" to "edit", "steps" to com.vidzy.app.engine.EditMath.STEPS, "keep_picture" to keepPicture)
+        launchOnce<com.vidzy.app.engine.ImageResult>(ctx, spec, instruction, params, { lastImage = it; lastVideo = null; it.file }) { run ->
+            com.vidzy.app.engine.EditEngine(Packs.dir(ctx, spec.id)).use { e ->
+                e.edit(image, instruction, seed, run, File(ctx.filesDir, "videos/${run.id}.png"), cancelCheck(), keepPicture) { p ->
+                    update(JobState(JobKind.GENERATE, p.step, p.fraction, p.detail, model = spec.id))
+                }
+            }
+        }
+    }
+
     /**
      * Once per app version (and per CPU/GPU choice): a one-minute known-answer run before the first
      * Wan 2.1 video, so an engine that makes noise on this phone stops here with a clear message

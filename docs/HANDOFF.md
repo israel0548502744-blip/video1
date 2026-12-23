@@ -98,6 +98,10 @@ Tests: FastWanTest (17 tests: rope, T5 buckets, patches, timesteps, DMD math, bi
 tokenizer layouts, the model entry and pack names). Run locally with kotlinc 2.1 at language 2.0
 against android-all 15 + onnxruntime-android 1.29.0 classes; not yet through Gradle/Robolectric.
 
+## LTX-Video and image edit (written, not enabled)
+
+See docs/NEW_NPU_MODELS.md: what is there, what must be filled in, what is unverified.
+
 ## The other two models
 
 - Wan 2.2 TI2V 5B: stable-diffusion.cpp supports it. Files: Wan2.2-TI2V-5B-Q4_K_M.gguf (QuantStack,

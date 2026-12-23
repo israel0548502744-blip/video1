@@ -69,6 +69,7 @@ fun EtaText(s: JobState) {
 fun modelName(id: String): String = when (id) {
     "canary" -> "בדיקת NPU"
     com.vidzy.app.post.PostJobs.MODEL -> "עריכה"  // post-export
+    com.vidzy.app.longvideo.LongVideo.MODEL -> "סרטון ארוך"
     else -> Models.byId(id)?.short ?: id
 }
 

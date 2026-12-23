@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Memory
@@ -37,7 +38,7 @@ import com.vidzy.app.Nav
 import com.vidzy.app.Tab
 
 private val tabIcons: Map<Tab, ImageVector> = mapOf(
-    Tab.CREATE to Icons.Rounded.Movie, Tab.VIDEOS to Icons.Rounded.VideoLibrary, Tab.MODELS to Icons.Rounded.Memory,
+    Tab.CREATE to Icons.Rounded.Movie, Tab.LONG to Icons.Rounded.AutoStories, Tab.VIDEOS to Icons.Rounded.VideoLibrary, Tab.MODELS to Icons.Rounded.Memory,
     Tab.BENCH to Icons.Rounded.Speed, Tab.REPORTS to Icons.Rounded.BugReport,
 )
 
@@ -55,6 +56,7 @@ fun AppRoot() {
                 else AnimatedContent(Nav.tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab") { t ->
                     when (t) {
                         Tab.CREATE -> CreateScreen()
+                        Tab.LONG -> LongScreen()
                         Tab.VIDEOS -> VideosScreen()
                         Tab.MODELS -> ModelsScreen()
                         Tab.BENCH -> BenchScreen()
@@ -65,7 +67,7 @@ fun AppRoot() {
             BottomBar()
         }
         if (Jobs.active?.kind == JobKind.BENCHMARK) BenchStopOverlay()
-        KeepScreenOn(Jobs.active?.kind == JobKind.BENCHMARK || Jobs.active?.kind == JobKind.GENERATE)
+        KeepScreenOn(Jobs.active?.kind == JobKind.BENCHMARK || Jobs.active?.kind == JobKind.GENERATE || Jobs.active?.kind == JobKind.LONG)
     }
 }
 

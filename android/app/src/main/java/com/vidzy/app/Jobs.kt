@@ -46,7 +46,9 @@ import kotlin.coroutines.coroutineContext
 
 enum class JobKind(val he: String) { GENERATE("יצירת סרטון"), BENCHMARK("מדידת מהירות"), DOWNLOAD("הורדת מודל"), IMPORT("ייבוא מודל"),
     /** post-export: edits and continuations of a finished video (post/PostJobs.kt). */
-    EDIT("עריכת סרטון") }
+    EDIT("עריכת סרטון"),
+    /** long video: several parts, one after the other (longvideo/LongVideo.kt). */
+    LONG("סרטון ארוך") }
 
 /** What the running job is doing now, for the screens and the notification. */
 data class JobState(val kind: JobKind, val step: String = "", val fraction: Float = 0f, val detail: String = "",
@@ -151,6 +153,12 @@ object Jobs {
     }
 
     internal fun cancelCheck(): () -> Unit = { if (cancelFlag) throw kotlinx.coroutines.CancellationException("בוטל") }
+
+    /** long video: Neodragon, with Wan's CPU weights out of the way. */
+    internal fun neodragon(ctx: Context): Neodragon {
+        wan.values.forEach { it.close() }; wan.clear()
+        return engineFor(ctx)
+    }
 
     private fun engineFor(ctx: Context): Neodragon {
         val m = Packs.manifest(ctx, Packs.NEODRAGON) ?: throw IllegalStateException("המודל Neodragon לא מותקן. אפשר להוריד אותו במסך המודלים")

@@ -81,13 +81,16 @@ class WorkService : Service() {
             if (appVisible || kind == JobKind.BENCHMARK) return
             val ok = if (kind == JobKind.GENERATE) Jobs.lastRun?.let { it.status == com.vidzy.app.log.Status.OK && it.start >= startedAt } == true
                 else if (kind == JobKind.EDIT) com.vidzy.app.post.PostJobs.last?.let { it.lastModified() >= startedAt } == true  // post-export
+                else if (kind == JobKind.LONG) long()?.step == com.vidzy.app.longvideo.Step.DONE  // long video
                 else Jobs.message?.startsWith("המודל הותקן") == true
             val title = when (kind) {
                 JobKind.GENERATE -> if (ok) "הסרטון מוכן" else "היצירה לא הסתיימה"
                 JobKind.EDIT -> if (ok) "הסרטון הערוך מוכן" else "העריכה לא הסתיימה"  // post-export
+                JobKind.LONG -> if (ok) "הסרטון הארוך מוכן" else "הסרטון הארוך נעצר באמצע"  // long video
                 else -> if (ok) "המודל מוכן" else "ההורדה לא הסתיימה"
             }
-            val text = if (ok && kind == JobKind.GENERATE) "נגיעה פותחת את האפליקציה, והסרטון מחכה שם."
+            val text = if (kind == JobKind.LONG && !ok) (long()?.note ?: "מה שכבר מוכן נשמר.") + " נגיעה פותחת את האפליקציה."
+                else if (ok && (kind == JobKind.GENERATE || kind == JobKind.LONG)) "נגיעה פותחת את האפליקציה, והסרטון מחכה שם."
                 else Jobs.message ?: "הפרטים במסך דוחות."
             val nm = ctx.getSystemService(NotificationManager::class.java)
             nm.createNotificationChannel(NotificationChannel(DONE_CHANNEL, "סיום משימה", NotificationManager.IMPORTANCE_DEFAULT))
@@ -98,6 +101,9 @@ class WorkService : Service() {
                 .setContentTitle(title).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
                 .setAutoCancel(true).setContentIntent(open).build())
         }
+
+        /** The long video this job worked on: the page it was started from. */
+        private fun long() = com.vidzy.app.longvideo.LongVideo.run { byId(lastMade) }
 
         /** The app is open again: the "done" notification has nothing more to say. */
         fun clearDone(ctx: Context) { runCatching { ctx.getSystemService(NotificationManager::class.java).cancel(DONE_ID) } }

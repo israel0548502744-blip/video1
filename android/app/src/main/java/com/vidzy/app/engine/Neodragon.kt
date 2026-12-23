@@ -22,7 +22,24 @@ enum class Quality(val he: String, val detail: String, val upscale: Boolean) {
 
 /** [resume]: continue a cut-off generation. [checkpoint]: save the state after every unit (off in benchmarks). */
 data class GenRequest(val prompt: String, val seed: Long, val quality: Quality, val image: Bitmap? = null,
-                      val resume: Checkpoint? = null, val checkpoint: Boolean = true)
+                      val resume: Checkpoint? = null, val checkpoint: Boolean = true,
+                      // long video (longvideo/): the text already encoded, the previous part's last units, and a look at the frames
+                      val text: TextCond? = null, val prior: List<Latent> = emptyList(), val tap: FrameTap? = null)
+
+/** A prompt as the video model reads it. */
+class TextCond(val pooled: FloatArray, val context: FloatArray, val t5mask: FloatArray)
+
+/** long video: sees and changes the frames of a run on their way into the file. */
+interface FrameTap {
+    /** Whether [raw] wants frame [i] (0..48). */
+    fun wants(i: Int): Boolean
+    /** Frame [i] in the model's own size, before enlarging. Called before [show] of the same frame. */
+    fun raw(i: Int, frame: Bitmap)
+    /** What goes into the file for frame [i] (it may be [frame] itself); null = leave it out. */
+    fun show(i: Int, frame: Bitmap): Bitmap?
+    /** All the run's units, the starting picture first. */
+    fun units(all: List<Latent>)
+}
 
 data class ImageResult(val file: File, val bitmap: Bitmap, val width: Int, val height: Int)
 
@@ -104,23 +121,7 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
             // ---- 1. text ---------------------------------------------------------------------
             onProgress(Progress("text", 0f, "CLIP + DistilT5"))
             val clipTok = run.stage("טוקנייזרים") { ClipTokenizer(packDir) }
-            val (pooled0, context0, t5mask0) = run.stage("מקודדי טקסט") {
-                val idsL = clipTok.encode(full, AppAssets.config.getInt("pad_id_clip_l"), 77)
-                val idsG = clipTok.encode(full, AppAssets.config.getInt("pad_id_clip_g"), 77)
-                val pooledL = cache.run("cliplp", mapOf("input_ids" to ints(idsL)), run).values.first { it.size == 768 }
-                val pooledG = cache.run("clipg", mapOf("input_ids" to ints(idsG)), run).values.first { it.size == 1280 }
-                cache.release("cliplp", keepIfRoom = true)
-                val pooled = FloatArray(2048)
-                System.arraycopy(pooledL, 0, pooled, 0, 768)
-                System.arraycopy(pooledG, 0, pooled, 768, 1280)
-                val (t5ids, t5mask) = T5Tokenizer(packDir).encode(full)
-                L.d("neodragon", "t5 tokens ${t5mask.count { it > 0f }}", run.id)
-                val promptEmbeds = cache.run("distilt5f", mapOf("attention_mask" to t5mask, "input_ids" to ints(t5ids)), run).values.first()
-                cache.release("distilt5f", keepIfRoom = true)
-                val context = cache.run("ctxadaptfp16", mapOf("prompt_embeds" to promptEmbeds), run).values.first()
-                cache.release("ctxadaptfp16", keepIfRoom = true)
-                Triple(pooled, context, t5mask)
-            }
+            val cond = req.text ?: run.stage("מקודדי טקסט") { encodeText(full, clipTok, run) }
             checkCancel()
 
 
@@ -156,10 +157,11 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
                 lat
             }
 
-            pooled = pooled0; context = context0; t5mask = t5mask0
+            pooled = cond.pooled; context = cond.context; t5mask = cond.t5mask
             val noiseFull = Latent(latC, numUnits, H, W).also { l -> for (i in l.d.indices) l.d[i] = rng.nextGaussian().toFloat() }
             noise = downsampleNoise2x(noiseFull, numStages - 1)
             history.add(firstLatent)
+            history.addAll(req.prior); firstUnit += req.prior.size  // long video: go on from the previous part's last units
         } else {
             L.i("resume", "continuing ${cp.runId} from unit ${cp.nextUnit}/${cp.numUnits}", run.id)
             onProgress(Progress("text", 1f, "ממשיך מאיפה שנעצר"))
@@ -210,6 +212,7 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
             }
         }
         cache.cycle = emptyList()
+        req.tap?.units(history)
         for (n in STAGE_BIN) cache.release(n, keepIfRoom = true)
         checkCancel()
 
@@ -224,11 +227,17 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
         val encoder = VideoEncoder(out, outW, outH, FPS)
         try {
             run.stage(if (upscale) "פענוח והגדלה" else "פענוח") {
-                decodeVideo(Latent.catTime(history), upscale, run) { bmp ->
-                    if (poster == null) poster = bmp.copy(Bitmap.Config.ARGB_8888, false)
-                    encoder.add(bmp); bmp.recycle()
-                    count++
-                    onProgress(Progress("decode", count / vs.getInt("num_frames").toFloat(), "פריים $count"))
+                var at = 0
+                decodeVideo(Latent.catTime(history), upscale, run, req.tap) { made ->
+                    val bmp = if (req.tap == null) made else req.tap.show(at, made)
+                    if (bmp != null) {
+                        if (poster == null) poster = bmp.copy(Bitmap.Config.ARGB_8888, false)
+                        encoder.add(bmp); bmp.recycle()
+                        count++
+                    }
+                    if (bmp !== made) made.recycle()
+                    at++
+                    onProgress(Progress("decode", at / vs.getInt("num_frames").toFloat(), "פריים $at"))
                 }
             }
             cache.release("vaedecsn", keepIfRoom = true); cache.release("quicksrm2x", keepIfRoom = true)
@@ -239,6 +248,36 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
         }
         L.i("neodragon", "video ${outW}x$outH, $count frames, ${out.length() shr 10} KB", run.id)
         return GenResult(out, poster!!, count, outW, outH, FPS)
+    }
+
+    /** CLIP + DistilT5: [full] (with the style words) -> what the video model reads. */
+    private fun encodeText(full: String, clipTok: ClipTokenizer, run: Run): TextCond {
+        val idsL = clipTok.encode(full, AppAssets.config.getInt("pad_id_clip_l"), 77)
+        val idsG = clipTok.encode(full, AppAssets.config.getInt("pad_id_clip_g"), 77)
+        val pooledL = cache.run("cliplp", mapOf("input_ids" to ints(idsL)), run).values.first { it.size == 768 }
+        val pooledG = cache.run("clipg", mapOf("input_ids" to ints(idsG)), run).values.first { it.size == 1280 }
+        cache.release("cliplp", keepIfRoom = true)
+        val pooled = FloatArray(2048)
+        System.arraycopy(pooledL, 0, pooled, 0, 768)
+        System.arraycopy(pooledG, 0, pooled, 768, 1280)
+        val (t5ids, t5mask) = T5Tokenizer(packDir).encode(full)
+        L.d("neodragon", "t5 tokens ${t5mask.count { it > 0f }}", run.id)
+        val promptEmbeds = cache.run("distilt5f", mapOf("attention_mask" to t5mask, "input_ids" to ints(t5ids)), run).values.first()
+        cache.release("distilt5f", keepIfRoom = true)
+        val context = cache.run("ctxadaptfp16", mapOf("prompt_embeds" to promptEmbeds), run).values.first()
+        cache.release("ctxadaptfp16", keepIfRoom = true)
+        return TextCond(pooled, context, t5mask)
+    }
+
+    /** long video: the texts of all parts in one go, so the text models load once and not before every part. */
+    fun encodeTexts(prompts: List<String>, run: Run, checkCancel: () -> Unit): List<TextCond> {
+        AppAssets.load(packDir)
+        VideoStructure.load(packDir)
+        cache.cycle = emptyList()
+        val tok = run.stage("טוקנייזרים") { ClipTokenizer(packDir) }
+        return run.stage("מקודדי טקסט ×${prompts.size}") {
+            prompts.map { checkCancel(); encodeText(it + vs.optString("prompt_modifier", PROMPT_MODIFIER), tok, run) }
+        }
     }
 
     /** Prompt -> first frame with SSD-1B and 4 LCM steps (FirstFrame.kt). */
@@ -379,7 +418,7 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
     }
 
     /** Streaming decode: one latent frame in, 8 video frames out, MemBlock states carried along. */
-    private fun decodeVideo(latents: Latent, upscale: Boolean, run: Run, emit: (Bitmap) -> Unit) {
+    private fun decodeVideo(latents: Latent, upscale: Boolean, run: Run, tap: FrameTap? = null, emit: (Bitmap) -> Unit) {
         val h = vs.getInt("video_height"); val w = vs.getInt("video_width")
         val sf = vs.getDouble("vae_scale_factor").toFloat(); val sh = vs.getDouble("vae_shift_factor").toFloat()
         val vsf = vs.getDouble("vae_video_scale_factor").toFloat(); val vsh = vs.getDouble("vae_video_shift_factor").toFloat()
@@ -405,6 +444,7 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
             for (f in 0 until nF) {
                 if (emitted++ < trim) continue
                 if (sent >= want) break
+                if (tap?.wants(sent) == true) framesToBitmap(video, f, h, w).let { tap.raw(sent, it); it.recycle() }
                 emit(if (upscale) upscaleFrame(video, f, h, w, run) else framesToBitmap(video, f, h, w))
                 sent++
             }

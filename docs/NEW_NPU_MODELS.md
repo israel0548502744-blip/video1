@@ -34,7 +34,7 @@ Both LTX sizes also need the T5-XXL text encoder (`t5xxl_fp16-q4_0.gguf`, 2.9 GB
 | `timestep_scale` | tries 1000, then 1 | the first step's answer must resemble the noise (correlation ≥ 0.35), or the run stops |
 | `app_normalizes` | true | the page says the picture encoder gives latents *before* per-channel normalization. That the decoder *takes* them that way too is a guess |
 | `rope_fps` | 24 | only matters if the rotary tables are an input |
-| `decode_timestep`, `decode_noise` | 0.05, 0.025 | the page gives 0.05; 0.025 is from memory of the original pipeline, not checked |
+| `decode_timestep`, `decode_noise` | 0.05, 0.025 | the page gives 0.05; 0.025 is the default of diffusers' long LTX pipeline |
 
 Text length and mask come from chunk 0's own inputs. If there is no mask input, the padding is encoded too.
 If the timestep is a single value for the whole video, a start picture is refused with a message.
@@ -54,10 +54,12 @@ the page describes, so they may take more RAM than there. `GraphKeep` closes and
 ## What was tested
 
 - JVM tests written: rope, coordinates, steps, sampler and noise levels against `tools/ltx/reference.py`; wiring rules; decoder
-  windows; layouts; versions; and the LTX path with stand-in graphs (`LtxPipelineTest`). They passed on the author's machine with
+  windows; layouts; versions; and the LTX path with stand-in graphs (`LtxPipelineTest`). They passed on 2026-12-23 in a cloud container with
   kotlinc and stand-ins for the app's log package and Robolectric's runner, not through Gradle.
 - `latent_stats.py` and `hf_files.py` ran against a small local server with made-up files, not against Hugging Face.
-- Not tested: any real model file, T5 (`vidzy_t5.cpp`), the QNN header reader (`vidzy_qnn_info.cpp`), the image-edit engine's
+- T5 through its JNI bridge on x86 with a tiny made-up file, against a numpy T5 (`tools/ltx/t5_host_test`): they agree. Not with the
+  real 2.9 GB file, and not on ARM.
+- Not tested: any real model file, the QNN header reader (`vidzy_qnn_info.cpp`), the image-edit engine's
   ONNX Runtime part, the screens, speed, memory, picture quality.
 
 ## Licenses

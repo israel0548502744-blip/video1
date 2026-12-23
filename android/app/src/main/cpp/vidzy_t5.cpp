@@ -45,6 +45,11 @@ bool encode(const std::string& path, const std::string& text, int max_len, bool 
     T5Runner t5(backend.get(), storage, kPrefix, false, manager);
     std::map<std::string, ggml_tensor*> params;
     t5.get_param_tensors(params, kPrefix);
+    // The manager points at t5's tensors: they must be let go before t5 is destroyed (it goes first).
+    struct Unregister {
+        ModelManager& m;
+        ~Unregister() { m.unregister_param_tensors(ModelComponent::Conditioner); }
+    } unregister{*manager};
     if (!manager->set_loader(loader) ||
         !manager->register_param_tensors(ModelComponent::Conditioner, params, ModelManager::ResidencyMode::ParamBackend,
                                          backend.get(), backend.get()) ||

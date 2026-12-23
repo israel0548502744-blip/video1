@@ -168,6 +168,7 @@ object PostJobs {
     /** Why this video can't be continued now, in Hebrew, or null when it can. */
     fun whyNotExtend(ctx: Context, source: File): String? = when {
         PostMeta.read(source).extensions >= JoinedSource.MAX_EXTENSIONS -> "כבר יש ${JoinedSource.MAX_EXTENSIONS} המשכים. אחרי שלושה הצבעים והתמונה מתחילים להתקלקל."
+        com.vidzy.app.log.Device.chip() != "sm8750" -> FastWanEngine.NO_NPU
         Packs.state(ctx, Models.FASTWAN.id) !is Packs.State.Ready -> "צריך את ${Models.FASTWAN.short}, שהופך תמונה לסרטון. אפשר להוריד אותו במסך המודלים."
         else -> null
     }

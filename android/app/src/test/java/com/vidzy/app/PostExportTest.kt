@@ -17,6 +17,38 @@ import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.sqrt
 
+/**
+ * The JDK's own GIF decoder. Android's class path has no javax.imageio or java.awt to compile
+ * against, but the JVM the tests run on has them, so they are reached by reflection.
+ */
+private object JdkGif {
+    private fun c(n: String) = Class.forName(n)
+    private val image = c("java.awt.image.BufferedImage")
+    private val int = Int::class.javaPrimitiveType!!
+
+    private fun images(f: File): List<Any> {
+        val io = c("javax.imageio.ImageIO"); val reader = c("javax.imageio.ImageReader")
+        val r = (io.getMethod("getImageReadersByFormatName", String::class.java).invoke(null, "gif") as Iterator<*>).next()
+        val input = io.getMethod("createImageInputStream", Any::class.java).invoke(null, f)
+        try {
+            reader.getMethod("setInput", Any::class.java).invoke(r, input)
+            val n = reader.getMethod("getNumImages", Boolean::class.javaPrimitiveType!!).invoke(r, true) as Int
+            return List(n) { reader.getMethod("read", int).invoke(r, it)!! }
+        } finally { (input as java.io.Closeable).close() }
+    }
+
+    fun widths(f: File) = images(f).map { image.getMethod("getWidth").invoke(it) as Int }
+
+    /** What a viewer shows after each picture (each is drawn over the ones before it), as ARGB pixels. */
+    fun shown(f: File, w: Int, h: Int): List<IntArray> {
+        val canvas = image.getConstructor(int, int, int).newInstance(w, h, 2 /* TYPE_INT_ARGB */)
+        val g = image.getMethod("createGraphics").invoke(canvas)
+        val draw = c("java.awt.Graphics").getMethod("drawImage", c("java.awt.Image"), int, int, c("java.awt.image.ImageObserver"))
+        val rgb = image.getMethod("getRGB", int, int, int, int, IntArray::class.java, int, int)
+        return images(f).map { draw.invoke(g, it, 0, 0, null); rgb.invoke(canvas, 0, 0, w, h, null, 0, w) as IntArray }
+    }
+}
+
 /** The editing pipeline (package post) on a plain JVM: no Android, no models, no codecs. */
 class PostExportTest {
     private fun gray(w: Int, h: Int, v: Int) = Frame(w, h, IntArray(w * h) { rgb(v, v, v) })
@@ -300,14 +332,11 @@ class PostExportTest {
         val sink = GifSink(out, tmp(), 12)
         val frames = List(6) { waves(160, 90, it * 3.0) }
         frames.forEach { sink.add(it) }; sink.finish()
-        val r = javax.imageio.ImageIO.getImageReadersByFormatName("gif").next()
-        r.input = javax.imageio.ImageIO.createImageInputStream(out)
-        assertEquals(6, r.getNumImages(true))
-        val canvas = java.awt.image.BufferedImage(160, 90, java.awt.image.BufferedImage.TYPE_INT_ARGB)
+        val shown = JdkGif.shown(out, 160, 90)
+        assertEquals(6, shown.size)
         for (i in 0 until 6) {
-            canvas.graphics.drawImage(r.read(i), 0, 0, null)
             var sum = 0L
-            for (k in 0 until 160 * 90) sum += abs((canvas.getRGB(k % 160, k / 160) shr 16 and 255) - (frames[i].px[k] shr 16 and 255))
+            for (k in 0 until 160 * 90) sum += abs((shown[i][k] shr 16 and 255) - (frames[i].px[k] shr 16 and 255))
             assertTrue("frame $i: ${sum / 14400.0}", sum / 14400.0 < 9)
         }
         out.delete()
@@ -315,14 +344,12 @@ class PostExportTest {
     @Test fun gifOfNoiseSurvivesFullCodeTables() {     // forces the LZW table to fill and restart
         val out = File.createTempFile("vidzy", ".gif"); val s = GifSink(out, tmp(), 12)
         s.add(noise(200, 200, 1)); s.add(noise(200, 200, 2)); s.finish()
-        val r = javax.imageio.ImageIO.getImageReadersByFormatName("gif").next().apply { input = javax.imageio.ImageIO.createImageInputStream(out) }
-        assertEquals(2, r.getNumImages(true)); assertEquals(200, r.read(1).width); out.delete()
+        assertEquals(2, JdkGif.shown(out, 200, 200).size); assertEquals(200, JdkGif.widths(out)[1]); out.delete()
     }
     @Test fun gifOfOneColor() {
         val out = File.createTempFile("vidzy", ".gif"); val s = GifSink(out, tmp(), 12)
         repeat(3) { s.add(gray(40, 40, 128)) }; s.finish()
-        val im = javax.imageio.ImageIO.read(out)
-        assertTrue(abs((im.getRGB(9, 9) and 255) - 128) <= 5); out.delete()
+        assertTrue(abs((JdkGif.shown(out, 40, 40)[0][9 * 40 + 9] and 255) - 128) <= 5); out.delete()
     }
 
     // ---- joining a continuation ------------------------------------------------------------

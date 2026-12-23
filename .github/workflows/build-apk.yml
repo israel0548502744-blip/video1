@@ -65,6 +65,14 @@ jobs:
           cp app/build/outputs/apk/debug/app-debug.apk ../Vidzy.apk
           ls -la ../Vidzy.apk
 
+      # Before the release, so a build whose report can't be read is still published only when tests pass.
+      - name: Tests and screenshots in the log
+        if: always()
+        continue-on-error: true
+        run: |
+          python3 -c 'import PIL' 2>/dev/null || python3 -m pip install --quiet --break-system-packages pillow
+          python3 tools/ci/report.py android/app/build
+
       # Release instead of upload-artifact: artifact storage of a private repository fills up.
       - name: Publish the release
         env:

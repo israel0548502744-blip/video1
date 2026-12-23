@@ -27,9 +27,11 @@ object VideoLibrary {
     ) { val isImage get() = VideoLibrary.isImage(file) }
 
     /** Image mode saves PNGs next to the videos. */
-    fun isImage(f: File) = f.extension.equals("png", ignoreCase = true)
+    fun isImage(f: File) = f.extension.equals("png", ignoreCase = true) || isGif(f)
+    /** post-export: the editor can save a GIF; the phone's gallery treats it as an image. */
+    fun isGif(f: File) = f.extension.equals("gif", ignoreCase = true)
     fun isMedia(f: File) = f.isFile && f.length() > 0 && (f.name.endsWith(".mp4") || isImage(f))
-    fun mime(f: File) = if (isImage(f)) "image/png" else "video/mp4"
+    fun mime(f: File) = if (isGif(f)) "image/gif" else if (isImage(f)) "image/png" else "video/mp4"
 
     fun dir(ctx: Context) = File(ctx.filesDir, "videos")
     fun metaFile(video: File) = File(video.parentFile, video.nameWithoutExtension + ".json")

@@ -21,7 +21,9 @@ import java.io.File
  * surface, so the driver does RGB→YUV. Presentation times are written as an exact 1/fps cadence
  * (with a Surface input the codec stamps frames with their submit time otherwise).
  */
-class VideoEncoder(private val out: File, private val w: Int, private val h: Int, private val fps: Int) {
+class VideoEncoder(private val out: File, private val w: Int, private val h: Int, private val fps: Int,
+                   /** A finished AAC track to put next to the picture (post-export), or null for a silent video. */
+                   private val audio: EncodedAudio? = null) {
     private val codec: MediaCodec
     private val surface: android.view.Surface
     private val muxer: MediaMuxer
@@ -36,11 +38,14 @@ class VideoEncoder(private val out: File, private val w: Int, private val h: Int
         out.parentFile?.mkdirs()
         val fmt = MediaFormat.createVideoFormat("video/avc", w, h).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, (w * h * fps * 0.15).toInt())
+            setInteger(MediaFormat.KEY_BIT_RATE, bitRate(w, h, fps))
             setInteger(MediaFormat.KEY_FRAME_RATE, fps)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
         }
         codec = MediaCodec.createEncoderByType("video/avc")
+        // Never ask for more than this encoder can do (post-export asks for 1080x1920 and up).
+        runCatching { codec.codecInfo.getCapabilitiesForType("video/avc").videoCapabilities?.bitrateRange?.clamp(bitRate(w, h, fps)) }
+            .getOrNull()?.let { fmt.setInteger(MediaFormat.KEY_BIT_RATE, it) }
         // e.g. a size the hardware encoder refuses, or no room for the file: free what was made.
         surface = try {
             codec.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -50,7 +55,22 @@ class VideoEncoder(private val out: File, private val w: Int, private val h: Int
             catch (e: Throwable) { runCatching { codec.stop() }; runCatching { codec.release() }; runCatching { surface.release() }; throw e }
     }
 
-    companion object { private const val END_TIMEOUT_MS = 10_000L }
+    companion object {
+        private const val END_TIMEOUT_MS = 10_000L
+
+        /**
+         * Bits per second for a clean picture. Small videos need far more bits per pixel than large
+         * ones: the old flat 0.15 gave 512x320 about 0.6 Mbit/s, and it showed as blocks. Now about
+         * 2.8 Mbit/s there, 5 at 1024x640, 12 at 1080x1920; never above one bit per pixel, and at
+         * most 40 Mbit/s.
+         */
+        fun bitRate(w: Int, h: Int, fps: Int): Int {
+            val pixels = w.toDouble() * h * fps
+            return minOf(pixels * 0.2 + 2_000_000, pixels, 40_000_000.0).toInt()
+        }
+    }
+
+    private var audioTrack = -1
 
     fun add(bmp: Bitmap) {
         val canvas = surface.lockCanvas(dst)
@@ -63,7 +83,16 @@ class VideoEncoder(private val out: File, private val w: Int, private val h: Int
         try {
             codec.signalEndOfInputStream()
             drain(true)
+            writeAudio()
         } finally { release() }
+    }
+
+    private fun writeAudio() {
+        if (audio == null || !muxing) return
+        for (p in audio.packets) {
+            val i = MediaCodec.BufferInfo().apply { set(0, p.data.size, p.timeUs, MediaCodec.BUFFER_FLAG_KEY_FRAME) }
+            muxer.writeSampleData(audioTrack, java.nio.ByteBuffer.wrap(p.data), i)
+        }
     }
 
     fun abort() { runCatching { release() }; out.delete() }
@@ -87,7 +116,10 @@ class VideoEncoder(private val out: File, private val w: Int, private val h: Int
                     else if (System.currentTimeMillis() - idleSince > END_TIMEOUT_MS)
                         throw IllegalStateException("מקודד הווידאו לא סיים לשמור את הסרטון")
                 idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    track = muxer.addTrack(codec.outputFormat); muxer.start(); muxing = true
+                    track = muxer.addTrack(codec.outputFormat)
+                    // Every track must be known before the file starts.
+                    if (audio != null) audioTrack = muxer.addTrack(audio.format)
+                    muxer.start(); muxing = true
                 }
                 idx >= 0 -> {
                     val buf = codec.getOutputBuffer(idx)!!
@@ -104,6 +136,11 @@ class VideoEncoder(private val out: File, private val w: Int, private val h: Int
             }
         }
     }
+}
+
+/** A sound track already in AAC, ready for the MP4 file. */
+class EncodedAudio(val format: MediaFormat, val packets: List<Packet>) {
+    class Packet(val data: ByteArray, val timeUs: Long)
 }
 
 /** Copies a finished video into the gallery (Movies/Vidzy). */

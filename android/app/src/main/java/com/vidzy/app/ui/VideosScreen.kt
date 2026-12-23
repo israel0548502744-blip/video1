@@ -6,6 +6,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
@@ -32,6 +33,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun VideosScreen() {
     val ctx = LocalContext.current
+    Editor.open?.let { v -> EditorScreen(v) { Editor.open = null }; return }  // post-export: the editor covers the list
     var tick by remember { mutableIntStateOf(0) }
     val items by produceState<List<VideoLibrary.Item>?>(null, tick, Runs.tick.intValue, Jobs.active == null) {
         value = withContext(Dispatchers.IO) { VideoLibrary.list(ctx, Runs.all()) }
@@ -89,6 +91,7 @@ private fun VideoCard(v: VideoLibrary.Item, onDelete: () -> Unit) {
     val duration by produceState<Long?>(null, v.file.path) {
         value = if (v.isImage) null else withContext(Dispatchers.IO) { VideoLibrary.durationMs(v.file) }
     }
+    val edit = remember(v.file.path) { com.vidzy.app.post.PostMeta.read(v.file).edit }  // post-export: what was done to it
     Section {
         Row(Modifier.fillMaxWidth().pressable { openVideo(ctx, v.file) }, verticalAlignment = Alignment.CenterVertically) {
             Thumb(v.file, 84.dp)
@@ -98,11 +101,12 @@ private fun VideoCard(v: VideoLibrary.Item, onDelete: () -> Unit) {
                     color = if (v.prompt != null) C.Text else C.Sub, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 3, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
-                Text(Fmt.date(v.created), color = C.Sub, fontSize = 12.sp)
+                Text(Fmt.date(v.created) + (edit?.let { " · $it" } ?: ""), color = C.Sub, fontSize = 12.sp, maxLines = 2)
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (v.isImage) Chip("תמונה")
+            if (v.isImage) Chip(if (VideoLibrary.isGif(v.file)) "GIF" else "תמונה")
+            edit?.let { Chip("ערוך") }  // post-export
             v.model?.let { Chip(modelName(it)) }
             duration?.let { Chip(Fmt.ltr("%.1f".format(it / 1000.0)) + " שנ׳") }
             Chip(Fmt.bytes(v.bytes))
@@ -111,6 +115,7 @@ private fun VideoCard(v: VideoLibrary.Item, onDelete: () -> Unit) {
         RowDivider()
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
             Action(if (v.isImage) Icons.Rounded.Image else Icons.Rounded.PlayArrow, if (v.isImage) "פתיחה" else "ניגון") { openVideo(ctx, v.file) }
+            if (!v.isImage) Action(Icons.Rounded.Edit, "עריכה") { Editor.open = v }  // post-export
             Action(Icons.Rounded.Download, "לגלריה") { saveToGallery(ctx, v.file) }
             Action(Icons.Rounded.Share, "שיתוף") { shareVideo(ctx, v.file) }
             Action(Icons.Rounded.Delete, "מחיקה") { onDelete() }

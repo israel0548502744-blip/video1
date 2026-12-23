@@ -43,7 +43,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.coroutines.coroutineContext
 
-enum class JobKind(val he: String) { GENERATE("יצירת סרטון"), BENCHMARK("מדידת מהירות"), DOWNLOAD("הורדת מודל"), IMPORT("ייבוא מודל") }
+enum class JobKind(val he: String) { GENERATE("יצירת סרטון"), BENCHMARK("מדידת מהירות"), DOWNLOAD("הורדת מודל"), IMPORT("ייבוא מודל"),
+    /** post-export: edits and continuations of a finished video (post/PostJobs.kt). */
+    EDIT("עריכת סרטון") }
 
 /** What the running job is doing now, for the screens and the notification. */
 data class JobState(val kind: JobKind, val step: String = "", val fraction: Float = 0f, val detail: String = "",
@@ -90,14 +92,14 @@ object Jobs {
         return wan.getOrPut(spec.id) { WanEngine(spec, Packs.dir(ctx, spec.id)).also { it.mode = WanSelfTest.mode(Prefs.wanMode) } }
     }
 
-    private fun closeAll() {
+    internal fun closeAll() {  // post-export: also used by PostJobs
         engine?.close(); engine = null; enginePack = null
         wan.values.forEach { it.close() }; wan.clear()
     }
 
     val busy get() = active != null
 
-    private fun launch(ctx: Context, kind: JobKind, body: suspend () -> Unit) {
+    internal fun launch(ctx: Context, kind: JobKind, body: suspend () -> Unit) {
         if (busy) { message = "כבר רצה משימה: ${active?.kind?.he}"; return }
         cancelFlag = false
         message = null
@@ -138,14 +140,14 @@ object Jobs {
 
     /** Keeps the job's start time (every progress update builds a new JobState) and clamps a NaN or
      *  out-of-range fraction (e.g. a 0-byte total), which would break the progress ring and bar. */
-    private fun update(s: JobState) {
+    internal fun update(s: JobState) {
         val keep = active?.takeIf { it.kind == s.kind }?.startedAt ?: s.startedAt
         val f = if (s.fraction.isNaN() || s.fraction !in 0f..1f) Dl.clamp(s.fraction) else s.fraction
         val next = s.copy(startedAt = keep, fraction = f)
         active = next; WorkService.progress(next)
     }
 
-    private fun cancelCheck(): () -> Unit = { if (cancelFlag) throw kotlinx.coroutines.CancellationException("בוטל") }
+    internal fun cancelCheck(): () -> Unit = { if (cancelFlag) throw kotlinx.coroutines.CancellationException("בוטל") }
 
     private fun engineFor(ctx: Context): Neodragon {
         val m = Packs.manifest(ctx, Packs.NEODRAGON) ?: throw IllegalStateException("המודל Neodragon לא מותקן. אפשר להוריד אותו במסך המודלים")

@@ -68,6 +68,7 @@ fun EtaText(s: JobState) {
 /** Friendly model name for a run record ("wan21_1_3b" → "Wan 2.1"). */
 fun modelName(id: String): String = when (id) {
     "canary" -> "בדיקת NPU"
+    com.vidzy.app.post.PostJobs.MODEL -> "עריכה"  // post-export
     else -> Models.byId(id)?.short ?: id
 }
 

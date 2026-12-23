@@ -3,7 +3,7 @@ package com.vidzy.app.post
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
-enum class Motion(val he: String) { FORWARD("רגיל"), REVERSE("הפוך"), BOOMERANG("בומרנג"), LOOP("לולאה חלקה") }
+enum class Motion(val he: String) { FORWARD("רגיל"), REVERSE("הפוך"), BOOMERANG("בומרנג"), LOOP("לולאה") }
 
 /** Smooth motion with a frame-interpolation model (RIFE). Offered only when the model is installed. */
 enum class Smooth(val he: String) { OFF("בלי"), DOUBLE("חלק פי 2"), SLOW("הילוך איטי פי 2") }

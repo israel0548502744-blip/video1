@@ -201,7 +201,7 @@ fun EditorContent(
             if (spec.gif) Hint("GIF מתנגן לבד בכל מקום, אבל בלי צליל, קטן יותר ועם פחות צבעים.")
         }
 
-        if (caps.any && !spec.gif) Section(title = "שיפור התמונה") { Enhance(info, caps, spec, onSpec) }
+        if (caps.any(info.w, info.h) && !spec.gif) Section(title = "שיפור התמונה") { Enhance(info, caps, spec, onSpec) }
 
         Section(title = "טקסט על הסרטון") { TextOptions(spec, onSpec) }
 
@@ -334,7 +334,7 @@ private const val STRIP = 8
 
 @Composable
 private fun Enhance(info: VideoInfo, caps: PostCaps, spec: EditSpec, onSpec: (EditSpec) -> Unit) {
-    if (caps.smooth) {
+    if (caps.canSmooth(info.w, info.h)) {
         Label("תנועה חלקה")
         ChoiceChips(Smooth.entries, spec.smooth, { it.he }) { onSpec(spec.copy(smooth = it)) }
         Hint(when (spec.smooth) {

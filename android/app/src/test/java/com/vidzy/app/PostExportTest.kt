@@ -1,5 +1,10 @@
 package com.vidzy.app
 
+import com.vidzy.app.engine.DType
+import com.vidzy.app.engine.GraphSpec
+import com.vidzy.app.engine.IoSpec
+import com.vidzy.app.engine.VideoEncoder
+import com.vidzy.app.engine.VideoLibrary
 import com.vidzy.app.post.*
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
@@ -403,6 +408,56 @@ class PostExportTest {
         val m = Sound.mix(listOf(tone(440.0, 0.5, amp = 0.9f) to 1f, tone(440.0, 0.5, amp = 0.9f) to 1f))
         assertTrue(m.data.maxOf { abs(it) } < 1f)
         val quiet = tone(440.0, 0.5, amp = 0.3f); assertArrayEquals(quiet.data, Sound.mix(listOf(quiet to 1f)).data, 1e-6f)
+    }
+
+    // ---- models and files ------------------------------------------------------------------
+
+    private fun io(name: String, vararg shape: Long) = IoSpec(name, DType.FLOAT32, shape, null, null)
+
+    @Test fun offersOnlyWhatIsInstalled() {
+        assertEquals(PostCaps(), PostModels.capsOf(emptyList(), false))
+        assertFalse(PostCaps().any(512, 320))
+        assertEquals(setOf(2), PostModels.capsOf(emptyList(), true).upscale)     // Neodragon alone gives 2x
+        val c = PostModels.capsOf(listOf("rife425_1024x640", "up4_realesr_128"), false)
+        assertEquals(setOf(4), c.upscale); assertTrue(c.canSmooth(640, 1024)); assertFalse(c.canSmooth(1080, 1920))
+    }
+    @Test fun findsGraphsInBothKindsOfPack() {
+        assertEquals(listOf("rife425_1024x640", "up4_x"), PostModels.graphNames(emptySet(), listOf("up4_x_v79.bin", "rife425_1024x640_v79.bin", "readme.txt")))
+        assertEquals(listOf("up2_a"), PostModels.graphNames(setOf("up2_a"), listOf("up2_a.bin")))
+    }
+    @Test fun readsBothTensorLayouts() {
+        val chw = FloatArray(3 * 2 * 4) { it.toFloat() }
+        val first = PictureIo(io("a", 1, 3, 2, 4)); assertEquals(4 to 2, first.w to first.h); assertArrayEquals(chw, first.pack(chw), 0f)
+        val last = PictureIo(io("a", 1, 2, 4, 3)); assertEquals(4 to 2, last.w to last.h)
+        assertArrayEquals(floatArrayOf(0f, 8f, 16f, 1f), last.pack(chw).copyOf(4), 0f)
+        assertArrayEquals(chw, last.unpack(last.pack(chw)), 0f)
+    }
+    @Test fun tellsAnInterpolationModelsInputsApart() {
+        val out = io("mid", 1, 3, 64, 64)
+        val r = NpuPairNet.roles(GraphSpec("rife", "", "", listOf(io("timestep", 1, 1, 64, 64), io("img1", 1, 3, 64, 64), io("img0", 1, 3, 64, 64)), listOf(out)))
+        assertEquals(listOf("img0", "img1", "timestep", "mid"), r.map { it!!.name })
+        assertEquals(null, NpuPairNet.roles(GraphSpec("rife", "", "", listOf(io("img0", 1, 3, 64, 64), io("img1", 1, 3, 64, 64)), listOf(out)))[2])
+    }
+    @Test fun bitRates() {
+        assertEquals(2.8, VideoEncoder.bitRate(512, 320, 24) / 1e6, 0.05)       // it was 0.6
+        assertEquals(5.1, VideoEncoder.bitRate(1024, 640, 24) / 1e6, 0.1)
+        assertEquals(12.0, VideoEncoder.bitRate(1080, 1920, 24) / 1e6, 0.2)
+        assertEquals(256 * 256 * 16, VideoEncoder.bitRate(256, 256, 16))        // one bit per pixel is plenty
+        assertEquals(40_000_000, VideoEncoder.bitRate(3840, 2160, 48))
+    }
+    @Test fun gifsAreImagesWithTheirOwnType() {
+        val f = File("r1.gif")
+        assertTrue(VideoLibrary.isImage(f)); assertEquals("image/gif", VideoLibrary.mime(f)); assertEquals("image/png", VideoLibrary.mime(File("a.png")))
+    }
+    @Test fun textStaysInsideAndClearOfTheNetworksButtons() {
+        assertEquals(230, TextOverlay.top(1920, 100, TextPos.TOP, tall = true))
+        assertEquals(910, TextOverlay.top(1920, 100, TextPos.MIDDLE, tall = true))
+        assertTrue(TextOverlay.top(1920, 100, TextPos.BOTTOM, tall = true) + 100 <= 1920 * 0.76 + 1)
+        assertEquals(0, TextOverlay.top(100, 400, TextPos.BOTTOM, tall = false))
+    }
+    @Test fun frameRateFromTheFrameTimes() {
+        assertEquals(24, VideoInfo.rate(49, 2_000_000)); assertEquals(16, VideoInfo.rate(17, 1_000_000)); assertEquals(48, VideoInfo.rate(98, 97 * 1_000_000L / 48))
+        assertEquals(24, VideoInfo.rate(1, 0))
     }
 
     // ---- words -----------------------------------------------------------------------------

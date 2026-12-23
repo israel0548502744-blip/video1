@@ -39,8 +39,24 @@ data class VideoInfo(val w: Int, val h: Int, val frames: Int, val fps: Int, val 
     val seconds get() = frames / fps.toDouble()
 
     companion object {
-        /** Our own files run at an exact rate; the header only gives the count and the length. */
-        fun rate(frames: Int, durationMs: Long): Int = if (durationMs <= 0) 24 else Math.round(frames * 1000.0 / durationMs).toInt().coerceIn(1, 120)
+        /**
+         * Pictures a second, from the time of the first and the last picture. The file's stated
+         * length is not used: some writers count the last picture's own time in it and some don't,
+         * which turns 24 into 25 in a two-second clip.
+         */
+        fun rate(frames: Int, spanUs: Long): Int = if (frames < 2 || spanUs <= 0) 24 else Math.round((frames - 1) * 1e6 / spanUs).toInt().coerceIn(1, 120)
+
+        private fun spanUs(f: File): Long {
+            val ex = MediaExtractor()
+            try {
+                ex.setDataSource(f.path)
+                val t = (0 until ex.trackCount).firstOrNull { ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("video/") == true } ?: return 0
+                ex.selectTrack(t)
+                var lo = Long.MAX_VALUE; var hi = Long.MIN_VALUE
+                while (ex.sampleTime >= 0) { lo = minOf(lo, ex.sampleTime); hi = maxOf(hi, ex.sampleTime); if (!ex.advance()) break }
+                return if (hi > lo) hi - lo else 0
+            } finally { ex.release() }
+        }
 
         fun of(f: File): VideoInfo = MediaMetadataRetriever().use { r ->
             r.setDataSource(f.path)
@@ -48,7 +64,7 @@ data class VideoInfo(val w: Int, val h: Int, val frames: Int, val fps: Int, val 
             val frames = n(MediaMetadataRetriever.METADATA_KEY_VIDEO_FRAME_COUNT).toInt()
             val w = n(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH).toInt(); val h = n(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT).toInt()
             if (frames <= 0 || w <= 0 || h <= 0) throw IllegalStateException("לא ניתן לקרוא את הסרטון ${f.name}")
-            VideoInfo(w, h, frames, rate(frames, n(MediaMetadataRetriever.METADATA_KEY_DURATION)),
+            VideoInfo(w, h, frames, rate(frames, spanUs(f)),
                 r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes")
         }
     }

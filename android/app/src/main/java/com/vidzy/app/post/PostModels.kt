@@ -15,13 +15,21 @@ import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
 /** What the installed models let the editor offer. Nothing installed = nothing shown. */
-data class PostCaps(val smooth: Boolean = false, val upscale: Set<Int> = emptySet()) { val any get() = smooth || upscale.isNotEmpty() }
+data class PostCaps(
+    /** Width and height of each installed smooth-motion model. */
+    val smooth: List<Pair<Int, Int>> = emptyList(),
+    val upscale: Set<Int> = emptySet(),
+) {
+    /** A video fits a model when it is no larger, standing or lying on its side. */
+    fun canSmooth(w: Int, h: Int) = smooth.any { (a, b) -> (w <= a && h <= b) || (h <= a && w <= b) }
+    fun any(w: Int, h: Int) = canSmooth(w, h) || upscale.isNotEmpty()
+}
 
 /**
  * Finds the editing models on the phone. They come in one pack, [PACK], installed like the others
  * (manifest.json + files). A graph's role is told by the start of its name:
  *
- *     rife*   two pictures -> the one between them (RIFE 4.25)
+ *     rife*   two pictures -> the one between them (RIFE 4.25); the name ends with the size: rife425_1024x640
  *     up2*    enlarges 2x (QuickSRNet)
  *     up4*    enlarges 4x (Real-ESRGAN-General-x4v3)
  *
@@ -40,7 +48,10 @@ object PostModels {
         (if (manifestGraphs.isNotEmpty()) manifestGraphs.toList()
         else files.filter { it.endsWith(QnnDirectCache.SUFFIX) }.map { it.removeSuffix(QnnDirectCache.SUFFIX) }).sorted()
 
-    internal fun capsOf(names: List<String>, neodragonUp2: Boolean) = PostCaps(names.any { it.startsWith(RIFE) }, buildSet {
+    private val SIZE = Regex("(\\d+)x(\\d+)$")
+
+    internal fun capsOf(names: List<String>, neodragonUp2: Boolean) = PostCaps(
+        names.filter { it.startsWith(RIFE) }.mapNotNull { n -> SIZE.find(n)?.destructured?.let { (w, h) -> w.toInt() to h.toInt() } }, buildSet {
         if (neodragonUp2 || names.any { it.startsWith(UP2) }) add(2)
         if (names.any { it.startsWith(UP4) }) add(4)
     })

@@ -265,6 +265,9 @@ private fun SettingsPane() {
             ToggleRow("לכלול פרומפטים בדוחות", "כבוי: נשמרים רק האורך וטביעת אצבע קצרה.", Prefs.includePrompts) { Prefs.saveIncludePrompts(it) }
         }
         Section(title = "מנוע") {
+            ToggleRow("תצוגה חיה", "מראה איך הסרטון נראה בזמן שהוא נוצר, ומזהיר אם יוצא רעש. מוסיף מעט זמן לכל ריצה.",
+                Prefs.livePreview) { Prefs.saveLivePreview(it) }
+            RowDivider()
             ToggleRow("GPU (ניסיוני)",
                 "מריץ את מודל הווידאו של Wan על שבב הגרפיקה (OpenCL). עוד לא נבדק בטלפון. אם משהו נכשל, הריצה עוברת לבד ל-CPU. נכנס לתוקף אחרי סגירה ופתיחה של האפליקציה.",
                 Prefs.gpuExperimental) { Prefs.saveGpuExperimental(it) }

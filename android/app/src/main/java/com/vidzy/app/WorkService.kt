@@ -141,7 +141,7 @@ class WorkService : Service() {
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(s.kind.he + if (s.count > 1) " (${s.index + 1}/${s.count})" else "")
-            .setContentText(s.detail.ifBlank { s.step })
+            .setContentText(if (com.vidzy.app.engine.LivePreview.noise) "נראה שיוצא רעש. אפשר לעצור מתוך האפליקציה" else s.detail.ifBlank { s.step })
             .setProgress(100, pct, false)
             .setOngoing(true)
             .setOnlyAlertOnce(true)

@@ -17,6 +17,7 @@ import com.vidzy.app.engine.Canary
 import com.vidzy.app.engine.Probe
 import com.vidzy.app.engine.GenRequest
 import com.vidzy.app.engine.GenResult
+import com.vidzy.app.engine.LivePreview
 import com.vidzy.app.engine.Neodragon
 import com.vidzy.app.engine.Packs
 import com.vidzy.app.engine.QnnNative
@@ -102,6 +103,7 @@ object Jobs {
         cancelFlag = false
         message = null
         active = JobState(kind)
+        LivePreview.begin(kind == JobKind.GENERATE)
         val service = WorkService.start(ctx, kind)
         job = scope.launch {
             try { body() }
@@ -117,7 +119,7 @@ object Jobs {
             }
             // The service is let go before the next job can start, so a new job's service is never
             // stopped by the one that just ended.
-            finally { WorkService.stop(ctx, service); active = null; cancelReason = null }
+            finally { WorkService.stop(ctx, service); active = null; cancelReason = null; LivePreview.end() }
         }
     }
 

@@ -252,6 +252,7 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
 
     /** CLIP + DistilT5: [full] (with the style words) -> what the video model reads. */
     private fun encodeText(full: String, clipTok: ClipTokenizer, run: Run): TextCond {
+        fun ints(a: IntArray) = FloatArray(a.size) { a[it].toFloat() }
         val idsL = clipTok.encode(full, AppAssets.config.getInt("pad_id_clip_l"), 77)
         val idsG = clipTok.encode(full, AppAssets.config.getInt("pad_id_clip_g"), 77)
         val pooledL = cache.run("cliplp", mapOf("input_ids" to ints(idsL)), run).values.first { it.size == 768 }

@@ -271,7 +271,7 @@ private fun send(ctx: Context, text: String) {
 @Composable
 private fun LongReview(s: Story) {
     val ctx = LocalContext.current
-    val alone = s.parts.all { it.en.isBlank() }
+    val alone = rememberSaveable(s.id) { s.parts.all { it.en.isBlank() } }
     var english by rememberSaveable(s.id) { mutableStateOf(alone) }
     var edit by rememberSaveable(s.id) { mutableStateOf(-1) }
     val packs = Packs.tick.intValue

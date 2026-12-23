@@ -104,13 +104,16 @@ object LongVideo {
             // Every change is saved before the next part starts.
             val s = try { StoryQueue(maker) { put(app, it) }.run(s0) } finally { partSince = 0L }
             // From here on nothing waits, so it also runs after the user pressed stop.
+            var end = s
             if (s.ready > 0) {
                 Jobs.update(JobState(JobKind.LONG, "join", 0.99f, "מחבר את החלקים", s.ready - 1, s.parts.size))
                 runCatching { join(app, s) }.onFailure {
                     L.e("long", "join failed", it)
-                    put(app, s.copy(step = Step.STOPPED, note = "החלקים מוכנים, אבל החיבור שלהם נכשל. " + Txt.whyFailed(it)))
+                    end = s.copy(step = Step.STOPPED, note = "החלקים מוכנים, אבל החיבור שלהם נכשל. " + Txt.whyFailed(it))
                 }
             }
+            put(app, end)
+            L.i("long", "$id: ${end.step.name}, ${end.ready}/${end.parts.size} parts ready" + (end.note?.let { " ($it)" } ?: ""))
         }
     }
 

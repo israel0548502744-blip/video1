@@ -22,17 +22,21 @@ interface PartMaker {
 
 /**
  * Makes the missing parts of a long video one after another, in order, because each one starts from
- * the last picture of the one before. [onChange] gets the story after every step and saves it.
+ * the last picture of the one before. [onChange] gets the story after every part and saves it; the
+ * end ([Step.DONE] or [Step.STOPPED]) is only returned, because the parts must still be joined.
  * Heat: waits and tries the same part again. Memory: tries once more. Anything else stops here, with
  * every finished part kept, and the next start goes on from the same part.
  */
 class StoryQueue(private val maker: PartMaker, private val onChange: (Story) -> Unit) {
-    companion object { const val HOT_TRIES = 3 }
+    companion object {
+        const val HOT_TRIES = 3
+        const val STOPPED = "עצרת את היצירה."
+    }
 
     suspend fun run(start: Story): Story {
         var s = start.copy(step = Step.MAKING, note = null)
         fun set(n: Story) { s = n; onChange(n) }
-        fun stop(why: String) = set(s.copy(step = Step.STOPPED, note = why))
+        fun stop(why: String) = s.copy(step = Step.STOPPED, note = why)
         set(s)
         while (true) {
             val i = s.next ?: break
@@ -43,17 +47,16 @@ class StoryQueue(private val maker: PartMaker, private val onChange: (Story) -> 
                 when (out) {
                     is Outcome.Made -> { set(s.with(i, s.parts[i].copy(made = true, ms = out.ms, frames = out.frames))); break }
                     is Outcome.Hot -> {
-                        val cooled = ++hot <= HOT_TRIES && try { maker.cool() } catch (e: CancellationException) { stop("עצרת את היצירה."); return s }
-                        if (!cooled) { stop(out.why); return s }
+                        val cooled = ++hot <= HOT_TRIES && try { maker.cool() } catch (e: CancellationException) { return stop(STOPPED) }
+                        if (!cooled) return stop(out.why)
                     }
-                    is Outcome.NoMemory -> if (++memory > 1) { stop(out.why); return s }
-                    is Outcome.Failed -> { stop(out.why); return s }
-                    Outcome.Cancelled -> { stop("עצרת את היצירה."); return s }
+                    is Outcome.NoMemory -> if (++memory > 1) return stop(out.why)
+                    is Outcome.Failed -> return stop(out.why)
+                    Outcome.Cancelled -> return stop(STOPPED)
                 }
             }
         }
-        set(s.copy(step = Step.DONE, note = null))
-        return s
+        return s.copy(step = Step.DONE, note = null)
     }
 }
 

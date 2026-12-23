@@ -119,7 +119,7 @@ object Jobs {
             }
             // The service is let go before the next job can start, so a new job's service is never
             // stopped by the one that just ended.
-            finally { WorkService.stop(ctx, service); active = null; cancelReason = null; LivePreview.end() }
+            finally { WorkService.stop(ctx, service); LivePreview.end(); active = null; cancelReason = null }
         }
     }
 

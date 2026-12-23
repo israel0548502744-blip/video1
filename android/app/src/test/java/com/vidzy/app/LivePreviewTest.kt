@@ -30,8 +30,6 @@ class LivePreviewTest {
     @Before fun start() { LivePreview.begin(true) }
     @After fun stop() { LivePreview.end() }
 
-    private fun res(name: String) = javaClass.classLoader!!.getResourceAsStream(name)!!.use { it.readBytes() }
-
     /** A frame of the self-test reference (real Wan output), blown up to 128×128. */
     private fun fox(): ByteArray {
         val f = listOf(File("src/main/assets/${WanSelfTest.ASSET}"), File("app/src/main/assets/${WanSelfTest.ASSET}")).first { it.isFile }

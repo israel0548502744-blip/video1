@@ -54,6 +54,13 @@ object SdNative {
                                      steps: Int, cfg: Float, flowShift: Float, seed: Long, method: String,
                                      extras: String, listener: SdProgress?): Array<ByteArray>?
 
+    /**
+     * Live preview for the next [generate] calls on this handle (see [LivePreview]): every [interval]
+     * steps the tiny decoder makes up to [maxFrames] pictures, no side over [maxSide]. The context must
+     * have a tae. [interval] 0 or a null listener turns it off. Not while a generation runs.
+     */
+    @JvmStatic external fun setPreview(handle: Long, interval: Int, maxSide: Int, maxFrames: Int, listener: SdPreview?)
+
     /** Called from native code for every engine log line at info level and above. */
     @JvmStatic fun onNativeLog(level: Int, text: String) {
         val t = text.trimEnd()

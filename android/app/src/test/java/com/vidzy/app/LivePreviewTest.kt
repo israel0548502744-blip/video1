@@ -46,6 +46,14 @@ class LivePreviewTest {
         assertTrue(s.summary(), s.neighbours > 0.7f)
     }
     @Test fun colouredNoiseIsNoise() = (1L..5L).forEach { val s = NoiseCheck.score(white(it), w, h); assertTrue(s.summary(), s.noisy) }
+    /** Frames of the real engine with random weights, decoded by the real tiny decoder (2026-12-23,
+     *  5 at 256×256 and 5 at 416×240, each averaged to 32×32): soft coloured blobs, not white noise. */
+    @Test fun engineNoiseIsNoise() {
+        val b = javaClass.classLoader!!.getResourceAsStream("engine_noise_32.bin")!!.use { it.readBytes() }
+        val per = 32 * 32 * 3
+        assertEquals(10, b.size / per)
+        for (f in 0 until 10) { val s = NoiseCheck.score(b.copyOfRange(f * per, (f + 1) * per), 32, 32); assertTrue("frame $f: ${s.summary()}", s.noisy) }
+    }
     @Test fun greyTextureIsNotNoise() { val s = NoiseCheck.score(gravel(), w, h); assertFalse(s.summary(), s.bad) }
     @Test fun oneFlatColourIsBlank() {
         val s = NoiseCheck.score(ByteArray(w * h * 3), w, h)

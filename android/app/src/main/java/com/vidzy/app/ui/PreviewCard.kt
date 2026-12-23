@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -46,10 +46,10 @@ fun PreviewOrRing(s: JobState, ring: @Composable () -> Unit) {
         if (animate) LaunchedEffect(clip) { while (true) { delay(FRAME_MS); at = (at + 1) % clip.frames.size } }
         val f = clip.frames[at.coerceIn(clip.frames.indices)]
         val shape = RoundedCornerShape(18.dp)
-        // Fixed height, width from the picture: a tall video does not push the steps off the screen.
+        // Never taller than 210 dp: a tall video does not push the steps off the screen.
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             Image(f.asImageBitmap(), "תצוגה חיה של מה שנוצר עכשיו",
-                Modifier.height(210.dp).aspectRatio(f.width.toFloat() / f.height, matchHeightConstraintsFirst = true)
+                Modifier.heightIn(max = 210.dp).aspectRatio(f.width.toFloat() / f.height)
                     .clip(shape).border(1.dp, C.Stroke, shape), contentScale = ContentScale.Fit)
         }
         Text(Txt.bidi(clip.caption), color = C.Sub, fontSize = 12.sp)

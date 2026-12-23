@@ -99,6 +99,7 @@ object Jobs {
 
     private fun launch(ctx: Context, kind: JobKind, body: suspend () -> Unit) {
         if (busy) { message = "כבר רצה משימה: ${active?.kind?.he}"; return }
+        com.vidzy.app.lab.Lab.refuse()?.let { message = it; return }  // LAB: nothing starts between two models of a comparison
         cancelFlag = false
         message = null
         active = JobState(kind)
@@ -444,6 +445,7 @@ object Jobs {
 
     fun deleteModel(ctx: Context, id: String) {
         if (busy) return
+        com.vidzy.app.lab.Lab.refuse()?.let { message = it; return }  // LAB
         closeAll(); Packs.delete(ctx, id)
     }
 

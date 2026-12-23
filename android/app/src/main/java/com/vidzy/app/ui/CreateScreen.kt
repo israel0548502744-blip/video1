@@ -65,7 +65,10 @@ fun CreateScreen() {
     var modelId by rememberSaveable { mutableStateOf(Models.WAN21.id) }
     var presetId by rememberSaveable { mutableStateOf("draft") }
     var makeImage by rememberSaveable { mutableStateOf(false) }
-    val spec = Models.byId(modelId) ?: Models.WAN21
+    // LAB: models hidden in the lab are not offered; if the chosen one is hidden, the first one left is used.
+    val offered = com.vidzy.app.lab.Lab.visible(ctx, Models.creatable)
+    val spec = offered.firstOrNull { it.id == modelId } ?: offered.first()
+    LaunchedEffect(spec.id) { modelId = spec.id }
     val isWan = spec.presets.isNotEmpty()
     /** FastWan on the NPU: image to video only, one fixed size. */
     val isFastWan = spec.id == Models.FASTWAN.id
@@ -96,7 +99,7 @@ fun CreateScreen() {
     Screen(if (imageMode) "יצירת תמונה" else "יצירת סרטון") {
         GradientText("וידאו מטקסט, בלי אינטרנט", 22.sp, Modifier.enter(0))
         Section(Modifier.enter(1), title = "מודל") {
-            Segmented(Models.creatable, spec, { it.short }) { modelId = it.id; presetId = it.presets.firstOrNull()?.id ?: "draft" }
+            Segmented(offered, spec, { it.short }) { modelId = it.id; presetId = it.presets.firstOrNull()?.id ?: "draft" }
             Spacer(Modifier.height(6.dp))
             Text(when {
                 isFastWan -> "רץ על ה-NPU של Snapdragon 8 Elite. מתמונה לסרטון בלבד: 480×480, 49 פריימים (2 שניות), 3 צעדים."
@@ -114,6 +117,7 @@ fun CreateScreen() {
             NavRow(Icons.Rounded.Download, "המודל עוד לא מותקן", "${Fmt.ltr(spec.title)}: הורדה במסך המודלים") { Nav.go(Tab.MODELS) }
         }
 
+        LabEntryRow()  // LAB
         ChargingWarning()
 
         val running = Jobs.active

@@ -23,6 +23,7 @@ object Nav {
     fun go(t: Tab) {
         if (t != tab) L.i("ui", "tab ${t.name}", extra = mapOf("rss_mb" to Mem.rssMb(), "heap_mb" to Mem.heapMb(), "native_mb" to Mem.nativeMb()))
         tab = t; openRun = null
+        com.vidzy.app.lab.LabNav.close()  // LAB: the lab is a page over the tabs
     }
 }
 

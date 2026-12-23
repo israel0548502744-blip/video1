@@ -35,6 +35,9 @@ class WorkService : Service() {
         /** Starts the service for a job; give the returned token to [stop] when the job ends. */
         fun start(ctx: Context, k: JobKind): Int = synchronized(lock) {
             kind = k
+            // LAB: between two models of a comparison the service stays up. Android refuses to start
+            // it again once the app is in the background, so the running one is used for the next model.
+            if (held && instance != null && wanted != 0) return@synchronized wanted
             wanted = ++lastToken
             startedAt = System.currentTimeMillis()
             runCatching { ctx.startForegroundService(Intent(ctx, WorkService::class.java)) }
@@ -49,15 +52,26 @@ class WorkService : Service() {
          */
         fun stop(ctx: Context, token: Int) = synchronized(lock) {
             if (token != wanted) return@synchronized  // a newer job owns the service now
+            if (held) return@synchronized  // LAB: the comparison goes on; release() stops the service
             wanted = 0
             runCatching { notifyDone(ctx) }.onFailure { L.w("service", "done notification failed: ${it.message}") }
             if (instance != null) runCatching { ctx.stopService(Intent(ctx, WorkService::class.java)) }
         }
 
+        /** LAB: one service for a whole comparison, from the first model's start until [release]. */
+        @Volatile private var held = false
+        fun hold() = synchronized(lock) { held = true }
+        fun release(ctx: Context) = synchronized(lock) {
+            held = false
+            wanted = 0
+            if (instance != null) runCatching { ctx.stopService(Intent(ctx, WorkService::class.java)) }
+            Unit
+        }
+
         /** Set by MainActivity: while the app is on screen the banner says it, so no notification. */
         @Volatile var appVisible = false
-        private const val DONE_CHANNEL = "done"
-        private const val DONE_ID = 2
+        internal const val DONE_CHANNEL = "done"
+        internal const val DONE_ID = 2
 
         /**
          * A generation or a download can take many minutes, and people put the phone down meanwhile.
@@ -123,6 +137,7 @@ class WorkService : Service() {
     /** Called by Android after 6 hours of media processing in a day: stop the job cleanly. */
     override fun onTimeout(startId: Int, fgsType: Int) {
         L.w("service", "foreground time limit reached, stopping the job")
+        com.vidzy.app.lab.Lab.stop()  // LAB: no further models either
         Jobs.cancel("אנדרואיד הגביל את זמן העבודה ברקע (עד 6 שעות ביום)")
         stopSelf()
     }
@@ -140,7 +155,7 @@ class WorkService : Service() {
         val pct = (s.fraction * 100).toInt().coerceIn(0, 100)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(s.kind.he + if (s.count > 1) " (${s.index + 1}/${s.count})" else "")
+            .setContentTitle(com.vidzy.app.lab.Lab.notificationTitle() ?: s.kind.he + if (s.count > 1) " (${s.index + 1}/${s.count})" else "")
             .setContentText(s.detail.ifBlank { s.step })
             .setProgress(100, pct, false)
             .setOngoing(true)

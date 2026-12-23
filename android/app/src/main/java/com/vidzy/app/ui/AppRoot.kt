@@ -50,7 +50,9 @@ fun AppRoot() {
             // In its own row above the screen (not drawn over it), so it never covers a title.
             Jobs.message?.let { MessageBanner(it, Modifier) }
             Box(Modifier.weight(1f)) {
-                AnimatedContent(Nav.tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab") { t ->
+                // LAB: the model lab covers the tab it was opened from; the bottom bar closes it.
+                if (com.vidzy.app.lab.LabNav.page != null) LabScreen()
+                else AnimatedContent(Nav.tab, transitionSpec = { fadeIn() togetherWith fadeOut() }, label = "tab") { t ->
                     when (t) {
                         Tab.CREATE -> CreateScreen()
                         Tab.VIDEOS -> VideosScreen()

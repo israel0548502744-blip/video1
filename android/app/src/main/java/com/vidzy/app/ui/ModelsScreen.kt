@@ -41,6 +41,7 @@ fun ModelsScreen() {
     var confirmDelete by remember { mutableStateOf<ModelSpec?>(null) }
 
     Screen("מודלים") {
+        LabEntryRow()  // LAB
         if (busy?.kind == JobKind.DOWNLOAD || busy?.kind == JobKind.IMPORT) JobCard()
         Models.all.forEachIndexed { i, spec ->
             ModelCard(spec, Modifier.enter(i), tick, busy == null) { confirmDelete = spec }

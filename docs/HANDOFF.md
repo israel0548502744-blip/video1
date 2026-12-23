@@ -8,6 +8,7 @@
 | apk-2 | heat guard (battery 42/40 °C, headroom 0.95, resume <39 °C/0.85), resume after kill, memory watcher (60 MB), OOM handling, NPU check in a separate process, stoppable benchmark, Hebrew release notes | CI build + 23 tests + screenshots; not on a phone |
 | (phone) | apk-2 on the S25: benchmark, NPU check, 3 runs | **on the phone**: 3/3 passed, cold 306 ms, warm 162-169 ms, load 112 ms, 20 runs 12 ms, peak 241 MB (user's screenshots, 2026-12-16) |
 | apk-3 | Wan 2.1 1.3B and Wan 2.2 5B on the CPU via stable-diffusion.cpp; model cards for all four models; model picker in create/benchmark. First build in the public repo israel0548502744-blip/video1 (CI counts from 3 there) | CI build + 27 tests; JNI bridge run for real on x86 with the real model (see below); not on a phone |
+| apk-21 | branch claude/vidzy-merged-4mur6e: apk-17 + model lab, editor/export, live preview, LTX-Video and image edit (hidden, "בהכנה"). Without the build session's own unpushed work (faster Neodragon, Wan noise) | CI build, 258 tests (257 passed, 1 skipped: needs real FastWan files), 29 screenshots looked at, fixed key checked in the APK (cert sha256 74ea7b0f...), versionCode 21; not on a phone |
 
 The NPU path (ORT 1.29 + QNN 2.51 + EPContext wrapper) is proven on the S25 by the canary.
 Neodragon itself has not run on a phone yet (the public binaries are wired in on agents/neodragon-npu; not built or tested).
@@ -283,3 +284,10 @@ Gallery > "עריכה" opens the editor on a video. Every edit makes a new file;
   2x. The editor shows only what is installed. Sizes and layouts are read from the graphs.
 - Not verified on a phone: everything in `Media.kt`, `PostModels.kt`, `PostJobs.kt`. No RIFE or
   Real-ESRGAN file exists yet, so those paths ran only with stand-in models in the tests.
+
+## Reading a CI run without the artifact
+
+`tools/ci/report.py` prints the test count, failures and small gray copies of the screenshots into the
+job log ("Tests and screenshots in the log"). Save the log (`gh api .../actions/jobs/<id>/logs`), then
+`python3 tools/ci/report.py --extract job.log outdir`. Known and harmless: the "…" of a shortened
+English prompt shows on the left side of the line (`Txt.short`).

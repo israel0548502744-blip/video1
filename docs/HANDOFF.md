@@ -98,6 +98,21 @@ Tests: FastWanTest (17 tests: rope, T5 buckets, patches, timesteps, DMD math, bi
 tokenizer layouts, the model entry and pack names). Run locally with kotlinc 2.1 at language 2.0
 against android-all 15 + onnxruntime-android 1.29.0 classes; not yet through Gradle/Robolectric.
 
+## Live preview (branch agents/live-preview work, NOT run on a phone)
+
+While Wan samples, every `steps/5` steps the tiny decoder turns the current guess into a small clip
+(up to 9 frames, longest side 256), shown in the create screen's progress card. `SdNative.setPreview`
+sets it per handle; `LivePreview` holds the state; `NoiseCheck` scores the middle frame and, after
+two bad previews in a row, the screen offers to stop (it never stops by itself). Neodragon shows its
+SSD-1B first frame as soon as it exists. Off in benchmarks and in Wan's self-test; toggle in
+Settings > מנוע. The normal preset now also passes the tiny decoder (`tae_preview_only`).
+
+Checked on a server through the real JNI bridge (x86, random weights, real taew2_1): previews arrive at
+the right steps, the final video is byte-identical with and without previews (tiny decoder and a
+random-weight full VAE), cancel from a preview works, a throwing listener is harmless.
+Not checked: a healthy real Wan run's first previews (no weights there), Wan 2.2, the GPU option,
+speed, heat and memory on the phone.
+
 ## The other two models
 
 - Wan 2.2 TI2V 5B: stable-diffusion.cpp supports it. Files: Wan2.2-TI2V-5B-Q4_K_M.gguf (QuantStack,

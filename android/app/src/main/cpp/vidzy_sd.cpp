@@ -81,6 +81,12 @@ static std::string str(JNIEnv* env, jstring s) {
 
 struct Handle {
     sd_ctx_t* ctx = nullptr;
+    // Live preview (setPreview): off while interval is 0.
+    int preview_interval = 0;
+    int preview_side = 256;
+    int preview_frames = 9;
+    jobject preview_listener = nullptr;  // global ref
+    jmethodID preview_method = nullptr;
 };
 
 // Extra engine options as "key=t:value;key=t:value", t = b (bool), i (int), f (float), s (string),
@@ -201,7 +207,8 @@ Java_com_vidzy_app_engine_SdNative_create(JNIEnv* env, jclass, jstring jdiff, js
     if (!vae.empty()) chk(sd_opt_set_string(o, "vae_path", vae.c_str()), "vae_path");
     if (!tae.empty()) {
         chk(sd_opt_set_string(o, "taesd_path", tae.c_str()), "taesd_path");
-        chk(sd_opt_set_bool(o, "tae_preview_only", false), "tae_preview_only");
+        // With the full VAE given too, the tiny decoder is there only for the live preview.
+        chk(sd_opt_set_bool(o, "tae_preview_only", !vae.empty()), "tae_preview_only");
     }
     if (threads > 0) chk(sd_opt_set_int(o, "n_threads", threads), "n_threads");
     chk(sd_opt_set_bool(o, "run_once", runOnce), "run_once");
@@ -220,9 +227,10 @@ Java_com_vidzy_app_engine_SdNative_create(JNIEnv* env, jclass, jstring jdiff, js
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_com_vidzy_app_engine_SdNative_free(JNIEnv*, jclass, jlong ptr) {
+Java_com_vidzy_app_engine_SdNative_free(JNIEnv* env, jclass, jlong ptr) {
     auto* h = reinterpret_cast<Handle*>(ptr);
     if (!h) return;
+    if (h->preview_listener) env->DeleteGlobalRef(h->preview_listener);
     sd_ctx_free(h->ctx);
     delete h;
 }
@@ -233,9 +241,73 @@ Java_com_vidzy_app_engine_SdNative_cancel(JNIEnv*, jclass, jlong ptr) {
     if (h && h->ctx) sd_cancel_generation(h->ctx, SD_CANCEL_ALL);
 }
 
+// ---- live preview (agents/live-preview) ---------------------------------------------------------
+
+// Turns the live preview on for the next generate() calls: every [interval] sampling steps the tiny
+// decoder turns the current guess of the video into pictures. interval 0 or no listener = off.
+// Call only while no generation runs on this handle.
+extern "C" JNIEXPORT void JNICALL
+Java_com_vidzy_app_engine_SdNative_setPreview(JNIEnv* env, jclass, jlong ptr, jint interval, jint maxSide,
+                                              jint maxFrames, jobject listener) {
+    auto* h = reinterpret_cast<Handle*>(ptr);
+    if (!h) return;
+    if (h->preview_listener) { env->DeleteGlobalRef(h->preview_listener); h->preview_listener = nullptr; }
+    h->preview_interval = 0;
+    if (!listener || interval <= 0) return;
+    jclass lc = env->GetObjectClass(listener);
+    h->preview_method = env->GetMethodID(lc, "onPreview", "([BIIIII)V");
+    if (!h->preview_method) { env->ExceptionClear(); return; }
+    h->preview_listener = env->NewGlobalRef(listener);
+    h->preview_interval = interval;
+    h->preview_side = maxSide > 0 ? maxSide : 256;
+    h->preview_frames = maxFrames > 0 ? maxFrames : 1;
+}
+
+// Sends the step's decoded frames to Kotlin as one RGB array, frame after frame: at most
+// preview_frames of them, evenly spread, each averaged down by a whole factor to fit preview_side.
+// Whatever goes wrong here only loses a preview, never the generation.
+static void send_preview(JNIEnv* env, const Handle* h, const sd_generation_progress_t* p) {
+    const auto& f = static_cast<const sd_sampling_progress_t*>(p->stage_data)->denoised;
+    if (f.frame_count <= 0 || !f.frames || !f.frames[0] || sd_tensor_rank(f.frames[0]) < 3) return;
+    const int c = (int) sd_tensor_dim(f.frames[0], 0), w = (int) sd_tensor_dim(f.frames[0], 1), hh = (int) sd_tensor_dim(f.frames[0], 2);
+    if (c < 1 || w < 1 || hh < 1) return;
+    const int longest = w > hh ? w : hh;
+    const int k = (longest + h->preview_side - 1) / h->preview_side;
+    const int ow = w / k, oh = hh / k;
+    if (ow < 1 || oh < 1) return;
+    const int n = f.frame_count < h->preview_frames ? f.frame_count : h->preview_frames;
+    const size_t per = (size_t) ow * oh * 3;
+    std::vector<uint8_t> out;
+    try { out.resize(per * n); } catch (const std::bad_alloc&) { return; }
+    for (int i = 0; i < n; ++i) {
+        const int src_i = n == 1 ? f.frame_count / 2 : (int) ((int64_t) i * (f.frame_count - 1) / (n - 1));
+        const sd_tensor_t* t = f.frames[src_i];
+        if (!t || sd_tensor_rank(t) < 3 || sd_tensor_dim(t, 0) != c || sd_tensor_dim(t, 1) != w || sd_tensor_dim(t, 2) != hh) return;
+        const auto* src = static_cast<const uint8_t*>(sd_tensor_data(t));
+        if (!src) return;
+        uint8_t* dst = out.data() + per * i;
+        for (int y = 0; y < oh; ++y) for (int x = 0; x < ow; ++x) for (int ch = 0; ch < 3; ++ch) {
+            const int sc = ch < c ? ch : 0;
+            unsigned sum = 0;
+            for (int dy = 0; dy < k; ++dy) for (int dx = 0; dx < k; ++dx)
+                sum += src[((size_t) (y * k + dy) * w + x * k + dx) * c + sc];
+            dst[((size_t) y * ow + x) * 3 + ch] = (uint8_t) ((sum + k * k / 2) / (k * k));
+        }
+    }
+    jbyteArray arr = env->NewByteArray((jsize) out.size());
+    if (!arr) { env->ExceptionClear(); return; }
+    env->SetByteArrayRegion(arr, 0, (jsize) out.size(), reinterpret_cast<const jbyte*>(out.data()));
+    env->CallVoidMethod(h->preview_listener, h->preview_method, arr, (jint) ow, (jint) oh, (jint) n,
+                        (jint) p->completed, (jint) p->total);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(arr);
+}
+// ---- end of live preview ------------------------------------------------------------------------
+
 struct ProgressSink {
     jobject listener;
     jmethodID method;
+    const Handle* handle;  // for the live preview
 };
 
 static void progress_cb(const sd_generation_progress_t* p, void* data) {
@@ -243,6 +315,9 @@ static void progress_cb(const sd_generation_progress_t* p, void* data) {
     if (!sink || !p) return;
     JNIEnv* env = env_for_thread();
     if (!env) return;
+    if (sink->handle && sink->handle->preview_listener && p->stage && p->stage_data && strcmp(p->stage, "sampling") == 0)
+        send_preview(env, sink->handle, p);
+    if (!sink->listener) return;
     float stepSec = 0.f;
     if (p->stage && strcmp(p->stage, "sampling") == 0 && p->stage_data)
         stepSec = static_cast<const sd_sampling_progress_t*>(p->stage_data)->step_seconds;
@@ -266,12 +341,19 @@ Java_com_vidzy_app_engine_SdNative_generate(JNIEnv* env, jclass, jlong ptr, jstr
     std::string prompt = str(env, jprompt), neg = str(env, jneg), method = str(env, jmethod);
     std::string extras = str(env, jextras);
 
-    ProgressSink sink{nullptr, nullptr};
+    ProgressSink sink{nullptr, nullptr, h};
     if (listener) {
         sink.listener = env->NewGlobalRef(listener);
         jclass lc = env->GetObjectClass(listener);
         sink.method = env->GetMethodID(lc, "onProgress", "(Ljava/lang/String;Ljava/lang/String;JJF)V");
-        sd_ctx_set_progress_callback(h->ctx, progress_cb, &sink, nullptr);
+    }
+    const bool preview = h->preview_listener && h->preview_interval > 0;
+    if (listener || preview) {
+        sd_progress_options_t po{};
+        po.preview.mode = preview ? "tae" : "none";
+        po.preview.interval = preview ? h->preview_interval : 0;
+        po.preview.denoised = preview;
+        sd_ctx_set_progress_callback(h->ctx, progress_cb, &sink, &po);
     }
     sd_cancel_generation(h->ctx, SD_CANCEL_RESET);
 
@@ -298,10 +380,8 @@ Java_com_vidzy_app_engine_SdNative_generate(JNIEnv* env, jclass, jlong ptr, jstr
         if (s != SD_STATUS_OK) { set_error(s == SD_STATUS_CANCELLED ? "cancelled" : "sd_generate_video", s); result = nullptr; }
     }
     sd_opt_free(o);
-    if (listener) {
-        sd_ctx_set_progress_callback(h->ctx, nullptr, nullptr, nullptr);
-        env->DeleteGlobalRef(sink.listener);
-    }
+    if (listener || preview) sd_ctx_set_progress_callback(h->ctx, nullptr, nullptr, nullptr);
+    if (listener) env->DeleteGlobalRef(sink.listener);
     if (!result) return nullptr;
 
     size_t n = sd_result_get_image_count(result);

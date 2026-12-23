@@ -72,8 +72,9 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
         }
         // run_once: each part (text encoder, model, decoder) is freed right after its last use,
         // so the 3.6 GB text encoder is not held while the video model runs.
+        // With the full VAE the tiny decoder is passed too, for the live preview only.
         fun create() = SdNative.create(file(diff), file(Models.UMT5.name), if (fullVae) vae?.let(::file) else null,
-            if (fullVae) null else tae?.let(::file), threads, true, true, Gpu.withExtra(CONTEXT_EXTRAS, mode.contextExtras, backend))
+            tae?.let(::file), threads, true, true, Gpu.withExtra(CONTEXT_EXTRAS, mode.contextExtras, backend))
         val h = if (gpu != null) Gpu.guarded("create $diff") { create() } else create()
         if (h == 0L) throw IllegalStateException("טעינת Wan נכשלה: ${SdNative.lastError()}")
         L.i("wan", "context ready: $diff, ${if (fullVae) "full VAE" else "tiny decoder"}, $threads threads, " +
@@ -167,8 +168,11 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
             }
         }
         val t0 = System.currentTimeMillis()
-        fun native() = SdNative.generate(h, req.prompt, NEGATIVE, p.width, p.height, p.frames, p.steps, p.cfg, p.flowShift,
-            req.seed, p.method, p.extras, listener)
+        fun native(): Array<ByteArray>? {
+            LivePreview.attach(h, p, run.id)  // live preview
+            return SdNative.generate(h, req.prompt, NEGATIVE, p.width, p.height, p.frames, p.steps, p.cfg, p.flowShift,
+                req.seed, p.method, p.extras, listener)
+        }
         var result = if (gpu != null) Gpu.guarded("generate on $gpu") { native() } else native()
         if (result == null && gpu != null && stopError == null) {
             // The GPU failed (not a cancel or the heat guard): the same run goes on on the CPU.

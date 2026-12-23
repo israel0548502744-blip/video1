@@ -251,14 +251,15 @@ fun CreateScreen() {
 private fun GenerateProgress() {
     val s = Jobs.active ?: return
     Section(title = if (s.model == Jobs.IMAGE_MODEL) "יוצר תמונה" else "יוצר סרטון") {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        PreviewOrRing(s) { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             ProgressRing(s.fraction, Modifier.size(150.dp)) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("${(s.fraction * 100).toInt()}%", color = C.Text, fontSize = 30.sp)
                     ElapsedText(s.startedAt)
                 }
             }
-        }
+        } }
+        NoiseWarning()
         Spacer(Modifier.height(12.dp))
         val steps = when (s.model) {
             Packs.NEODRAGON -> Neodragon.STEPS

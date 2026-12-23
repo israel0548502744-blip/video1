@@ -133,6 +133,7 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
                 onProgress(Progress("frame", 0f, "SSD-1B"))
                 run.stage("פריים ראשון (SSD-1B)") { firstFrame(full, req.seed, run, clipTok) { i, n -> onProgress(Progress("frame", i / n.toFloat(), "צעד $i מתוך $n")) } }
             }
+            if (req.image == null) LivePreview.still(firstBmp, "התמונה הראשונה של הסרטון. עכשיו נוצרת התנועה")  // live preview
             // Free the first-frame graphs before the MMDiT maps three ~1.5 GB stages.
             for (n in listOf("ssd1bunet", "ssd1bvaedec", "clipl", "clipg")) cache.release(n)
             checkCancel()

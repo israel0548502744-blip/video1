@@ -245,3 +245,22 @@ only CRITICAL stops it. Wan and FastWan keep `ThermalGuard.DEFAULT` and the 5-mi
 - The Android SDK needs dl.google.com. Hugging Face (huggingface.co and its download host
   us.aws.cdn.hf.co) was allowed in the environment on 2026-12-16 for the Wan tests.
 - NDK 27.2.12479018 + CMake 3.31.6 are installed by sdkmanager (here and in CI).
+
+## Editing and export (package `post`, screen `ui/EditorScreen.kt`)
+
+Gallery > "עריכה" opens the editor on a video. Every edit makes a new file; the source is only read.
+
+- `VideoEncoder.bitRate`: 2.8 Mbit/s at 512×320 (was 0.6), 5 at 1024×640, 12 at 1080×1920, for every engine.
+- `EditSpec` (what was asked) → `Timeline.plan` (the exact list of pictures) → `Pipeline` (in-between
+  pictures, then enlargement, then shape and text) → `VideoEncoder` or `GifSink`. All of it except
+  `Media.kt` (codecs, text drawing), `PostModels.kt` (NPU) and `PostJobs.kt` is plain Kotlin on `Frame`
+  (ARGB ints) and runs in unit tests. No new dependency: no Media3, no FFmpeg, own GIF writer.
+- Decoded frames go to `cache/post/*.raw` (deleted at the end), so order and length do not cost RAM.
+- Sound: the video's own track is cut, reversed, repeated and time-stretched (pitch kept) with the
+  picture, then mixed with the picked song and saved as AAC.
+- Continuing a video: last frame → FastWan → `JoinedSource` (drops the repeated opening, eases the colour
+  over 12 frames, at most 3 continuations, counted in the video's .json).
+- Models: the pack `vidzy_post` (graph names `rife*_WxH`, `up2*`, `up4*`), or Neodragon's `quicksrm2x` for
+  2x. The editor shows only what is installed. Sizes and layouts are read from the graphs.
+- Not verified on a phone: everything in `Media.kt`, `PostModels.kt`, `PostJobs.kt`. No RIFE or
+  Real-ESRGAN file exists yet, so those paths ran only with stand-in models in the tests.

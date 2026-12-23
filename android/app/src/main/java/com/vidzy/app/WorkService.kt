@@ -80,9 +80,11 @@ class WorkService : Service() {
         private fun notifyDone(ctx: Context) {
             if (appVisible || kind == JobKind.BENCHMARK) return
             val ok = if (kind == JobKind.GENERATE) Jobs.lastRun?.let { it.status == com.vidzy.app.log.Status.OK && it.start >= startedAt } == true
+                else if (kind == JobKind.EDIT) com.vidzy.app.post.PostJobs.last?.let { it.lastModified() >= startedAt } == true  // post-export
                 else Jobs.message?.startsWith("המודל הותקן") == true
             val title = when (kind) {
                 JobKind.GENERATE -> if (ok) "הסרטון מוכן" else "היצירה לא הסתיימה"
+                JobKind.EDIT -> if (ok) "הסרטון הערוך מוכן" else "העריכה לא הסתיימה"  // post-export
                 else -> if (ok) "המודל מוכן" else "ההורדה לא הסתיימה"
             }
             val text = if (ok && kind == JobKind.GENERATE) "נגיעה פותחת את האפליקציה, והסרטון מחכה שם."

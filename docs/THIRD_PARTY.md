@@ -161,3 +161,17 @@ Copyright 2015 The Rubik Project Authors. SIL Open Font License 1.1 (https://ope
 - ONNX Runtime (onnxruntime-android-qnn 1.29.0): MIT License, Microsoft.
 - Qualcomm AI Engine Direct / QNN runtime (com.qualcomm.qti:qnn-runtime 2.51.0): Qualcomm's QNN license (redistribution of the runtime libraries in apps is allowed under its terms; check before any public release).
 - AndroidX, Jetpack Compose, Kotlin coroutines: Apache License 2.0.
+
+## LTX-Video 2B 0.9.8 distilled, NPU files (to be downloaded by the app, not in the APK; not enabled yet)
+
+https://huggingface.co/timmyboy26/LTX-Video-2B-0.9.8-distilled-QNN: Lightricks' LTX-Video converted, quantized and
+compiled for Qualcomm NPUs by its author. LTX-Video Open Weights License: use restrictions are passed on to users
+(`terms` in engine/NewModels.kt, `LICENSE.txt` in the pack); entities with $10M or more yearly revenue need a paid license
+from Lightricks. The app's engine is written from the published model and the Apache-2.0 implementation in Hugging Face
+diffusers; no code of LLM-Hub (non-commercial license) is used. Text encoder: T5-XXL as GGUF from calcuis/ltxv-gguf,
+whose page says only "license: other": check it before any public release.
+
+## InstructPix2Pix, NPU files (to be downloaded by the app, not in the APK; not enabled yet)
+
+https://huggingface.co/latentdivergence/instruct-pix2pix-npu-8elite, listed as CreativeML OpenRAIL-M (use restrictions passed
+on as above); its card says the upstream InstructPix2Pix weights are MIT.

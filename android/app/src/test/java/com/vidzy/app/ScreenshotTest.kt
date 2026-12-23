@@ -151,6 +151,24 @@ class ScreenshotTest {
         Jobs.active = JobState(JobKind.DOWNLOAD, "mmdit_s1fs.bin", 0.37f, "1712 / 4630 MB", 6, 31)
         shot("03b-downloading")
     }
+    /** LTX-Video and image edit: hidden from the create screen until they can be downloaded, so shown as parts. */
+    @Test fun newModelParts() {
+        shot("08-new-models") {
+            androidx.compose.foundation.layout.Column {
+                com.vidzy.app.ui.EditStrength(androidx.compose.ui.Modifier, 1.5f) {}
+                com.vidzy.app.ui.Section(title = "LTX-Video") {
+                    androidx.compose.material3.Text(com.vidzy.app.ui.newModelHint(com.vidzy.app.engine.NewModels.LTX), color = C.Sub)
+                    com.vidzy.app.ui.ModelTerms(com.vidzy.app.engine.NewModels.LTX.terms, startOpen = true)
+                }
+            }
+        }
+    }
+    @Test fun editing() {
+        Nav.tab = Tab.CREATE
+        Jobs.active = JobState(JobKind.GENERATE, "edit", 0.4f, "צעד 5 מתוך 10", startedAt = System.currentTimeMillis() - 5_000,
+            model = com.vidzy.app.engine.NewModels.EDIT.id)
+        shot("08b-editing")
+    }
     @Test fun bench() { Nav.tab = Tab.BENCH; shot("04-bench") }
     @Test fun reports() { Nav.tab = Tab.REPORTS; shot("05-reports") }
     @Test fun runDetail() { Nav.tab = Tab.REPORTS; Nav.openRun = "r1215-2210"; shot("06-run-detail") }

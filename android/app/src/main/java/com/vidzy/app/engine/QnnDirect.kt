@@ -83,7 +83,9 @@ object QnnNative {
  * demand and stay loaded while [GraphKeep] allows; every load is a timed stage, and every keep or
  * close decision is logged with the sizes it was based on.
  */
-class QnnDirectCache(private val ctx: Context, private val dir: File) : NpuGraphs {
+class QnnDirectCache(private val ctx: Context, private val dir: File,
+                     /** File of a graph, relative to [dir] (LTX-Video names its files differently). */
+                     private val nameOf: (String) -> String = { binName(it) }) : NpuGraphs {
     companion object {
         const val SUFFIX = "_v79.bin"
         fun binName(graph: String) = graph + SUFFIX
@@ -99,7 +101,7 @@ class QnnDirectCache(private val ctx: Context, private val dir: File) : NpuGraph
     val loads = HashMap<String, Int>()
     @Volatile override var cycle: List<String> = emptyList()
 
-    private fun file(name: String) = File(dir, binName(name))
+    private fun file(name: String) = File(dir, nameOf(name))
     override fun has(name: String) = file(name).length() > 0
 
     private fun openMb() = open.values.sumOf { it.mb }

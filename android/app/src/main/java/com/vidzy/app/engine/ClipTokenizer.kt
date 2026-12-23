@@ -16,15 +16,17 @@ package com.vidzy.app.engine
  * of mistake that yields a plausible but subtly wrong conditioning vector, so the pad id
  * is passed in explicitly rather than defaulted.
  */
-class ClipTokenizer(dir: java.io.File) {
+class ClipTokenizer(dir: java.io.File, vocabFile: String = "clip_vocab.json", mergesFile: String = "clip_merges.txt",
+                    /** Start and end tokens; null = from Neodragon's pipeline_config.json. */
+                    bosId: Int? = null, eosId: Int? = null) {
 
     private val vocab: Map<String, Int>
     private val ranks: Map<Pair<String, String>, Int>
     private val byteEncoder: Map<Int, Char>
     private val cache = HashMap<String, List<String>>()
 
-    private val bos = AppAssets.config.getInt("bos_id")
-    private val eos = AppAssets.config.getInt("eos_id")
+    private val bos = bosId ?: AppAssets.config.getInt("bos_id")
+    private val eos = eosId ?: AppAssets.config.getInt("eos_id")
 
     /** CLIP's pre-tokenizer: contractions, letter runs, single digits, symbol runs. */
     private val pattern = Regex(
@@ -34,7 +36,7 @@ class ClipTokenizer(dir: java.io.File) {
     )
 
     init {
-        val vjson = java.io.File(dir, "clip_vocab.json").inputStream().bufferedReader().readText()
+        val vjson = java.io.File(dir, vocabFile).inputStream().bufferedReader().readText()
         val obj = org.json.JSONObject(vjson)
         val v = HashMap<String, Int>(obj.length())
         val keys = obj.keys()
@@ -42,7 +44,7 @@ class ClipTokenizer(dir: java.io.File) {
         vocab = v
 
         val r = HashMap<Pair<String, String>, Int>()
-        java.io.File(dir, "clip_merges.txt").inputStream().bufferedReader().useLines { lines ->
+        java.io.File(dir, mergesFile).inputStream().bufferedReader().useLines { lines ->
             // The first line is a version banner; CLIP uses merges 1..49152.
             lines.drop(1).forEachIndexed { i, line ->
                 val p = line.trim().split(' ')

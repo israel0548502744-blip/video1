@@ -45,8 +45,12 @@ endif()
 
 add_subdirectory(${SDCPP_DIR} sdcpp EXCLUDE_FROM_ALL)
 
-add_library(vidzy_sd SHARED vidzy_sd.cpp)
+# vidzy_t5.cpp (LTX-Video's text encoder) uses stable-diffusion.cpp's internal T5, hence src/.
+add_library(vidzy_sd SHARED vidzy_sd.cpp vidzy_t5.cpp)
 target_include_directories(vidzy_sd PRIVATE ${SDCPP_DIR}/include)
+# GGML_MAX_NAME is part of ggml_tensor's layout: the same value stable-diffusion.cpp is built with.
+set_source_files_properties(vidzy_t5.cpp PROPERTIES
+    INCLUDE_DIRECTORIES "${SDCPP_DIR}/src;${SDCPP_DIR}/src/core" COMPILE_DEFINITIONS "GGML_MAX_NAME=160")
 target_link_libraries(vidzy_sd PRIVATE stable-diffusion log)
 if(VIDZY_OPENCL)
     target_compile_definitions(vidzy_sd PRIVATE VIDZY_OPENCL=1)
@@ -60,7 +64,7 @@ target_link_options(vidzy_sd PRIVATE -Wl,--gc-sections -Wl,-z,max-page-size=1638
 # a clear message instead of running. The QNN libraries are dlopen'd from the qnn-runtime AAR.
 set(QNN_INCLUDE ${CMAKE_CURRENT_SOURCE_DIR}/third_party/qnn/include)
 if(EXISTS ${QNN_INCLUDE}/QNN/QnnInterface.h)
-    add_library(vidzy_qnn SHARED vidzy_qnn.cpp)
+    add_library(vidzy_qnn SHARED vidzy_qnn.cpp vidzy_qnn_info.cpp)
     # Both roots: the file includes "QNN/QnnBackend.h", the SDK's own headers include siblings unqualified.
     target_include_directories(vidzy_qnn PRIVATE ${QNN_INCLUDE} ${QNN_INCLUDE}/QNN)
     target_link_libraries(vidzy_qnn PRIVATE android log dl)

@@ -106,6 +106,7 @@ private fun ModelCard(spec: ModelSpec, modifier: Modifier, tick: Int, idle: Bool
         Spacer(Modifier.height(8.dp))
         Text(Txt.bidi(spec.status), color = C.Sub, fontSize = 12.sp)
         Text("רישיון: ${spec.license}", color = C.Faint, fontSize = 11.sp)
+        if (spec.terms.isNotEmpty()) ModelTerms(spec.terms)  // LTX, image edit (NewModelsUi.kt)
 
         if (state is Packs.State.Partial) {
             Spacer(Modifier.height(6.dp))

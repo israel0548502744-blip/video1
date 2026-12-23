@@ -113,6 +113,10 @@ random-weight full VAE), cancel from a preview works, a throwing listener is har
 Not checked: a healthy real Wan run's first previews (no weights there), Wan 2.2, the GPU option,
 speed, heat and memory on the phone.
 
+## LTX-Video and image edit (written, not enabled)
+
+See docs/NEW_NPU_MODELS.md: what is there, what must be filled in, what is unverified.
+
 ## The other two models
 
 - Wan 2.2 TI2V 5B: stable-diffusion.cpp supports it. Files: Wan2.2-TI2V-5B-Q4_K_M.gguf (QuantStack,

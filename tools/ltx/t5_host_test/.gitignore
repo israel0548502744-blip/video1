@@ -1,0 +1,4 @@
+build/
+jc/
+*.gguf
+*.f32

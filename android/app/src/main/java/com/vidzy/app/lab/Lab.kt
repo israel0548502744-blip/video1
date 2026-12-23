@@ -67,7 +67,7 @@ object LabForm {
  * the Wan self-test are the same as from the create screen. All its state lives on the main thread.
  */
 object Lab {
-    var running by mutableStateOf<Comparison?>(null); private set
+    var running by mutableStateOf<Comparison?>(null); internal set
     /** Said between two models, when no job is running ("cooling"). */
     var pause by mutableStateOf<String?>(null); private set
     var comparisons by mutableStateOf(emptyList<Comparison>()); internal set

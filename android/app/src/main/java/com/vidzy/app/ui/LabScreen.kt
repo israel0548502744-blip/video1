@@ -77,7 +77,7 @@ fun LabEntryRow() {
     val running = Lab.running
     Section {
         NavRow(Icons.Rounded.Science, "מעבדת המודלים",
-            if (running == null) "רעיון אחד על כמה מודלים, זה ליד זה, ואז לדרג" else "השוואה רצה עכשיו: ${running.finished} מתוך ${running.items.size}") { LabNav.open() }
+            if (running == null) "לנסות רעיון אחד על כמה מודלים ולדרג" else "השוואה רצה עכשיו: ${running.finished} מתוך ${running.items.size}") { LabNav.open() }
     }
 }
 

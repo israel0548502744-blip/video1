@@ -110,7 +110,7 @@ private fun ModelLabCard(spec: ModelSpec, modifier: Modifier, entries: List<LabE
             if (e.runner.label != null) Text(e.runner.label, color = C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
             Row { Chip(s.state.he, strong = s.state == LabState.FAILED || s.state == LabState.MIXED) }
             Text(listOfNotNull(
-                if (s.ok + s.failed > 0) "${s.ok} הצלחות, ${s.failed} כישלונות" else null,
+                if (s.ok + s.failed > 0) "הצליח: ${s.ok}, נכשל: ${s.failed}" else null,
                 s.typicalMs?.let { "בדרך כלל ${Fmt.ms(it)}" },
                 wins[e.key]?.let { if (it == 1) "ניצח פעם אחת" else "ניצח $it פעמים" },
                 s.lastError?.let { "בפעם האחרונה: $it" }).joinToString(" · ").ifEmpty { e.runner.kind.he }, color = C.Sub, fontSize = 12.sp)

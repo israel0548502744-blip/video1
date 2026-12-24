@@ -117,4 +117,21 @@ class SharedFileTest {
         val b = Models.WAN22_5B.files.first { it.name == Models.UMT5.name }
         assertEquals(a, b)
     }
+
+    @Test fun latentFilesKeepTheNewestRuns() {
+        val ids = listOf("r1224-100000-a", "r1224-090000-b", "r1224-110000-c", "r1224-080000-d", "r1224-120000-e", "r1223-230000-f")
+        assertEquals(setOf("r1224-080000-d", "r1223-230000-f"), com.vidzy.app.engine.Latents.toDelete(ids, keep = 4))
+        assertEquals(emptySet<String>(), com.vidzy.app.engine.Latents.toDelete(ids.take(3), keep = 4))
+    }
+
+    @Test fun latentMetaNamesTheDecoderAndSettings() {
+        val draft = Models.WAN21.presets.first { it.id == "draft" }
+        val m = org.json.JSONObject(com.vidzy.app.engine.Latents.meta(Models.WAN21, draft, 42, com.vidzy.app.engine.WanSelfTest.mode("t1"), 1, "r1"))
+        assertEquals("tae", m.getString("decoder"))   // the draft uses the tiny decoder
+        assertEquals(256, m.getInt("width")); assertEquals(17, m.getInt("frames")); assertEquals(42L, m.getLong("seed"))
+        assertEquals("t1", m.getString("engine_mode")); assertEquals(16, m.getInt("fps"))
+        val normal = Models.WAN21.presets.first { it.id == "normal" }
+        assertEquals("vae", org.json.JSONObject(com.vidzy.app.engine.Latents.meta(Models.WAN21, normal, 1, com.vidzy.app.engine.WanSelfTest.MODES[0], 6, "r2")).getString("decoder"))
+    }
 }
+

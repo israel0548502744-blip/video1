@@ -53,6 +53,9 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
     /** How the engine runs on this phone (see [WanSelfTest.MODES]); set from the self-test. */
     @Volatile var mode: WanSelfTest.Mode = WanSelfTest.MODES[0]
 
+    /** Worker threads a run of [p] uses in the current [mode]. */
+    fun threadsFor(p: WanPreset) = threadsFor(Runtime.getRuntime().availableProcessors(), if (mode.threads > 0) mode.threads else p.threads)
+
     private fun file(name: String) = File(dir, name).absolutePath
 
     private fun context(fullVae: Boolean, threads: Int, gpu: String?): Long {
@@ -122,7 +125,7 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
     private fun frames(req: WanRequest, run: Run, checkCancel: () -> Unit, onProgress: (Neodragon.Progress) -> Unit,
                        latentOut: File? = null): Array<ByteArray> {
         val p = req.preset
-        val threads = threadsFor(Runtime.getRuntime().availableProcessors(), if (mode.threads > 0) mode.threads else p.threads)
+        val threads = threadsFor(p)
         val extras = WanSelfTest.generationExtras(p.extras, mode)
         var (h, gpu) = run.stage("הכנת המנוע") { contextFor(p.fullVae, threads, run) }
         L.i("wan", "generate ${p.width}x${p.height}, ${p.frames} frames, ${p.steps} steps, ${p.method}, cfg ${p.cfg}, seed ${req.seed}, " +

@@ -50,7 +50,7 @@ fun BenchScreen() {
     }
     val busy = Jobs.active
 
-    Screen("מדידת מהירות") {
+    Screen("מדידת מהירות", onBack = { Nav.go(Tab.TOOLS) }) {
         LiveStatus(Modifier.enter(0))
 
         if (busy?.kind == JobKind.BENCHMARK) JobCard()

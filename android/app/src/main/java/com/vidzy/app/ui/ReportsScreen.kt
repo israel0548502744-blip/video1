@@ -43,7 +43,7 @@ fun ReportsScreen() {
     Nav.openRun?.let { id -> runs.firstOrNull { it.id == id }?.let { RunDetail(it) { Nav.openRun = null }; return } }
 
     Column(Modifier.fillMaxSize()) {
-        TopBar("דוחות ותקלות") {
+        TopBar("דוחות ותקלות", onBack = { Nav.go(Tab.TOOLS) }) {
             CircleIcon(Icons.Rounded.ContentCopy, "העתקת כל הדוחות") { copyAll(ctx) }
             Spacer(Modifier.width(8.dp))
             CircleIcon(Icons.Rounded.IosShare, "ייצוא דוח") {

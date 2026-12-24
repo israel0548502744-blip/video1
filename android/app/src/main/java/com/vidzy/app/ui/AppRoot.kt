@@ -12,6 +12,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.Handyman
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.Movie
@@ -38,7 +39,7 @@ import com.vidzy.app.Tab
 
 private val tabIcons: Map<Tab, ImageVector> = mapOf(
     Tab.CREATE to Icons.Rounded.Movie, Tab.VIDEOS to Icons.Rounded.VideoLibrary, Tab.MODELS to Icons.Rounded.Memory,
-    Tab.BENCH to Icons.Rounded.Speed, Tab.REPORTS to Icons.Rounded.BugReport,
+    Tab.TOOLS to Icons.Rounded.Handyman, Tab.BENCH to Icons.Rounded.Speed, Tab.REPORTS to Icons.Rounded.BugReport,
 )
 
 /** Background, the current tab, a message banner and the bottom bar. */
@@ -55,6 +56,7 @@ fun AppRoot() {
                         Tab.CREATE -> CreateScreen()
                         Tab.VIDEOS -> VideosScreen()
                         Tab.MODELS -> ModelsScreen()
+                        Tab.TOOLS -> ToolsScreen()
                         Tab.BENCH -> BenchScreen()
                         Tab.REPORTS -> ReportsScreen()
                     }
@@ -98,8 +100,8 @@ private fun MessageBanner(text: String, modifier: Modifier) {
 private fun BottomBar() {
     Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp).fillMaxWidth().height(64.dp)
         .glass(CircleShape, strong = true).padding(6.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        for (t in Tab.entries) {
-            val on = t == Nav.tab
+        for (t in Tab.BAR) {
+            val on = t == Nav.tab.barTab
             Column(Modifier.weight(1f).fillMaxHeight().clip(CircleShape)
                 .background(if (on) C.Text else C.veil(0))
                 .pressable { Nav.go(t) }
@@ -128,7 +130,12 @@ fun JobCard(modifier: Modifier = Modifier) {
                 Text(s.detail.ifBlank { s.step }, color = C.Text, fontSize = 14.sp, maxLines = 2)
                 ElapsedText(s.startedAt)
                 if (s.kind == JobKind.DOWNLOAD || s.kind == JobKind.IMPORT) EtaText(s)
+                if (s.kind == JobKind.GENERATE) RemainingText(s)
             }
+        }
+        if (s.kind == JobKind.GENERATE || s.kind == JobKind.BENCHMARK) {
+            if (s.cooling) CoolingNote()
+            HeatChip()
         }
         Spacer(Modifier.height(10.dp))
         SoftButton("ביטול", Modifier.fillMaxWidth(), icon = Icons.Rounded.Close) { Jobs.cancel() }

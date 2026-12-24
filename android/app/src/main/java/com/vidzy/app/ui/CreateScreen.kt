@@ -18,6 +18,8 @@ import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
@@ -54,6 +56,38 @@ import com.vidzy.app.engine.FastWanEngine
 import com.vidzy.app.engine.Models
 import com.vidzy.app.engine.WanEngine
 import com.vidzy.app.log.L
+import com.vidzy.app.log.RunRec
+import com.vidzy.app.log.Runs
+import com.vidzy.app.engine.VideoLibrary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * What the gallery's "שוב" and "וריאציה" buttons hand to the create screen: the same prompt and
+ * settings, with the saved seed or a new one. [fromPicture]: the result started from a picture,
+ * which is not kept, so the user has to pick it again.
+ */
+data class Recipe(val prompt: String, val seed: Long, val model: String, val setting: String?, val image: Boolean,
+                  val fromPicture: Boolean)
+
+/** A [Recipe] waiting for the create screen to fill itself in (it never starts a run by itself). */
+object CreateDraft {
+    var pending by mutableStateOf<Recipe?>(null)
+
+    /** Fills the create screen from a gallery item and switches to it. */
+    fun open(r: Recipe) { pending = r; L.i("ui", "create screen filled from the gallery (model ${r.model})"); Nav.go(Tab.CREATE) }
+}
+
+/** [newSeed] null: the saved seed ("שוב"; null when it was not saved); otherwise a variation. */
+internal fun recipeOf(item: VideoLibrary.Item, newSeed: Long?): Recipe? {
+    val prompt = item.prompt ?: return null
+    val model = item.model ?: return null
+    val seed = newSeed ?: item.seed ?: return null
+    return Recipe(prompt, seed, model, item.setting, item.isImage, item.mode == "image")
+}
+
+/** The [TimeEstimate] key of what the create screen is set to make. */
+internal fun createKey(model: String, setting: String, image: Boolean) = TimeEstimate.key(model, setting, image)
 
 @Composable
 fun CreateScreen() {
@@ -65,6 +99,22 @@ fun CreateScreen() {
     var modelId by rememberSaveable { mutableStateOf(Models.WAN21.id) }
     var presetId by rememberSaveable { mutableStateOf("draft") }
     var makeImage by rememberSaveable { mutableStateOf(false) }
+    var advanced by rememberSaveable { mutableStateOf(false) }
+    // "שוב" / "וריאציה" from the gallery: fill everything in, start nothing.
+    val draft = CreateDraft.pending
+    LaunchedEffect(draft) {
+        val r = draft ?: return@LaunchedEffect
+        CreateDraft.pending = null
+        prompt = r.prompt; seedText = r.seed.toString()
+        Models.creatable.firstOrNull { it.id == r.model }?.let { m ->
+            modelId = m.id
+            presetId = r.setting?.takeIf { st -> m.presets.any { it.id == st } } ?: m.presets.firstOrNull()?.id ?: "draft"
+        }
+        Quality.entries.firstOrNull { it.name == r.setting }?.let { quality = it }
+        makeImage = r.image
+        image = null
+        if (r.fromPicture) Jobs.message = "הסרטון הזה התחיל מתמונה, והתמונה לא נשמרת. כדי לקבל אותו סרטון צריך לבחור אותה שוב."
+    }
     val spec = Models.byId(modelId) ?: Models.WAN21
     val isWan = spec.presets.isNotEmpty()
     /** FastWan on the NPU: image to video only, one fixed size. */
@@ -102,7 +152,16 @@ fun CreateScreen() {
         }.onFailure { L.e("ui", "could not read picked image", it) }.getOrNull()
     }
 
-    Screen(if (imageMode) "יצירת תמונה" else "יצירת סרטון") {
+    val runs by produceState(emptyList<RunRec>(), Runs.tick.intValue) { value = withContext(Dispatchers.IO) { Runs.all() } }
+    val estimateKey = when {
+        imageMode -> createKey(spec.id, quality.name, true)
+        isFastWan -> createKey(spec.id, "", false)
+        isWan -> createKey(spec.id, preset?.id ?: "", false)
+        else -> createKey(spec.id, quality.name, false)
+    }
+    val typical = remember(runs, estimateKey) { TimeEstimate.typicalMs(runs, estimateKey) }
+
+    Screen(if (imageMode) "יצירת תמונה" else "יצירת סרטון", actions = { HeatChip() }) {
         GradientText("וידאו מטקסט, בלי אינטרנט", 22.sp, Modifier.enter(0))
         Section(Modifier.enter(1), title = "מודל") {
             Segmented(Models.creatable, spec, { it.short }) { modelId = it.id; presetId = it.presets.firstOrNull()?.id ?: "draft" }
@@ -183,19 +242,30 @@ fun CreateScreen() {
                     CircleIcon(Icons.Rounded.Close, "הסרה") { image = null }
                 }
             }
-            Section(Modifier.enter(5), title = "Seed (מספר התחלה)") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(seedText, { s -> seedText = s.filter { it.isDigit() }.take(10) }, Modifier.weight(1f),
-                        singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
-                        colors = fieldColors(), shape = RoundedCornerShape(16.dp))
-                    Spacer(Modifier.width(10.dp))
-                    CircleIcon(Icons.Rounded.Casino, "מספר התחלה אקראי") { seedText = (0..999_999).random().toString() }
+            Section(Modifier.enter(5)) {
+                Row(Modifier.fillMaxWidth().pressable { advanced = !advanced }, verticalAlignment = Alignment.CenterVertically) {
+                    Text("מתקדם", color = C.Text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    if (!advanced) Text(Fmt.ltr("Seed $seedText"), color = C.Sub, fontSize = 13.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Icon(if (advanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        if (advanced) "סגירת ההגדרות המתקדמות" else "פתיחת ההגדרות המתקדמות", tint = C.Sub, modifier = Modifier.size(22.dp))
                 }
-                Text(if (imageMode) "אותו תיאור ואותו מספר נותנים אותה תמונה. מספר אחר נותן גרסה אחרת."
-                    else "אותו תיאור ואותו מספר נותנים אותו סרטון. מספר אחר נותן גרסה אחרת.", color = C.Faint, fontSize = 11.sp)
+                if (advanced) {
+                    Text("Seed (מספר התחלה)", color = C.Sub, fontSize = 13.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(seedText, { s -> seedText = s.filter { it.isDigit() }.take(10) }, Modifier.weight(1f),
+                            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
+                            colors = fieldColors(), shape = RoundedCornerShape(16.dp))
+                        Spacer(Modifier.width(10.dp))
+                        CircleIcon(Icons.Rounded.Casino, "מספר התחלה אקראי") { seedText = (0..999_999).random().toString() }
+                    }
+                    Text(if (imageMode) "אותו תיאור ואותו מספר נותנים אותה תמונה. מספר אחר נותן גרסה אחרת."
+                        else "אותו תיאור ואותו מספר נותנים אותו סרטון. מספר אחר נותן גרסה אחרת.", color = C.Faint, fontSize = 11.sp)
+                }
             }
-            PrimaryButton("יצירה", Modifier.fillMaxWidth(), icon = Icons.Rounded.AutoAwesome,
+            // The typical time of this model and setting on this phone; nothing before the first run.
+            PrimaryButton(if (typical != null) "יצירה · בערך ${TimeEstimate.he(typical)}" else "יצירה", Modifier.fillMaxWidth(), icon = Icons.Rounded.AutoAwesome,
                 enabled = ready && npuWhy == null && prompt.isNotBlank() && running == null && (!isFastWan || image != null)) {
                 val seed = seedText.toLongOrNull() ?: 42L
                 val img = image
@@ -269,6 +339,11 @@ private fun GenerateProgress() {
                 }
             }
         }
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { RemainingText(s) }
+            HeatChip()
+        }
+        if (s.cooling) CoolingNote()
         Spacer(Modifier.height(12.dp))
         val steps = when (s.model) {
             Packs.NEODRAGON -> Neodragon.STEPS

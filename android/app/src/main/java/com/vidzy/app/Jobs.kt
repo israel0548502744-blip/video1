@@ -49,7 +49,11 @@ enum class JobKind(val he: String) { GENERATE("יצירת סרטון"), BENCHMAR
 data class JobState(val kind: JobKind, val step: String = "", val fraction: Float = 0f, val detail: String = "",
                     val index: Int = 0, val count: Int = 1, val startedAt: Long = System.currentTimeMillis(),
                     /** Which model's step list the progress screen shows. */
-                    val model: String = Packs.NEODRAGON)
+                    val model: String = Packs.NEODRAGON) {
+    /** The heat guard is waiting for the phone to cool down (HeatGate's progress line). */
+    val cooling get() = detail.startsWith(COOLING_PREFIX)
+    companion object { const val COOLING_PREFIX = "עוצר לקירור" }
+}
 
 /** What the benchmark measures. */
 enum class BenchTarget(val he: String, val detail: String) {
@@ -75,6 +79,13 @@ object Jobs {
     const val IMAGE_MODEL = "neodragon:image"
     var lastRun by mutableStateOf<RunRec?>(null); private set
     var message by mutableStateOf<String?>(null)
+    /** Typical total time of the running generation, from past runs (ui.TimeEstimate); null = no history. */
+    var expectMs by mutableStateOf<Long?>(null); internal set
+
+    /** Looks up how long runs like this one took before; done at the start of each generation. */
+    private fun expect(model: String, setting: String, image: Boolean = false) {
+        expectMs = runCatching { com.vidzy.app.ui.TimeEstimate.typicalMs(Runs.all(), com.vidzy.app.ui.TimeEstimate.key(model, setting, image)) }.getOrNull()
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
@@ -106,6 +117,7 @@ object Jobs {
         prewarm = com.vidzy.app.engine.Prewarm.State.IDLE
         cancelFlag = false
         message = null
+        expectMs = null
         active = JobState(kind)
         val service = WorkService.start(ctx, kind)
         job = scope.launch {
@@ -289,6 +301,7 @@ object Jobs {
     private fun runGenerate(ctx: Context, req: GenRequest, fromImage: Boolean) = launch(ctx, JobKind.GENERATE) {
         val params = mapOf("prompt" to Prefs.promptForLog(req.prompt), "seed" to req.seed, "quality" to req.quality.name,
             "mode" to if (fromImage) "image" else "text", "resumed_from" to req.resume?.runId)
+        if (req.resume == null) expect("neodragon", req.quality.name)
         val (rec, res) = Runs.track("generate", "neodragon", params) { run ->
             withContext(Dispatchers.Default) {
                 wan.values.forEach { it.close() }; wan.clear()  // Wan's CPU weights are not needed meanwhile
@@ -300,7 +313,8 @@ object Jobs {
             }
         }
         lastRun = rec
-        res?.let { VideoLibrary.writeMeta(it.video, req.prompt, "neodragon") }
+        res?.let { VideoLibrary.writeMeta(it.video, req.prompt, "neodragon", seed = req.seed, setting = req.quality.name,
+            mode = if (fromImage) "image" else "text", totalMs = rec.totalMs.takeIf { req.resume == null }) }
         // Keep the checkpoint when heat stopped the run (it can go on later); drop it otherwise.
         if (rec.status != Status.THERMAL) Checkpoint.clear(ctx)
         loadPending(ctx)
@@ -315,7 +329,9 @@ object Jobs {
 
     /** Image mode: Neodragon's first stage only (SSD-1B on the NPU), saved as a PNG in the library. */
     fun generateImage(ctx: Context, prompt: String, seed: Long, quality: Quality) = launch(ctx, JobKind.GENERATE) {
-        val params = mapOf("prompt" to Prefs.promptForLog(prompt), "seed" to seed, "quality" to quality.name, "mode" to "image")
+        val params = mapOf("prompt" to Prefs.promptForLog(prompt), "seed" to seed, "quality" to quality.name, "mode" to "image",
+            "output" to "image")
+        expect("neodragon", quality.name, image = true)
         val (rec, res) = Runs.track("generate", "neodragon", params) { run ->
             withContext(Dispatchers.Default) {
                 wan.values.forEach { it.close() }; wan.clear()
@@ -326,7 +342,7 @@ object Jobs {
             }
         }
         lastRun = rec
-        res?.let { VideoLibrary.writeMeta(it.file, prompt, "neodragon") }
+        res?.let { VideoLibrary.writeMeta(it.file, prompt, "neodragon", seed = seed, setting = quality.name, mode = "text", totalMs = rec.totalMs) }
         afterFailure(rec)
         if (res != null) { lastImage = res; lastVideo = null }
         else message = when (rec.status) {
@@ -340,6 +356,7 @@ object Jobs {
     fun generateWan(ctx: Context, spec: ModelSpec, prompt: String, seed: Long, preset: WanPreset) = launch(ctx, JobKind.GENERATE) {
         val params = mapOf("prompt" to Prefs.promptForLog(prompt), "seed" to seed, "preset" to preset.id,
             "size" to "${preset.width}x${preset.height}", "frames" to preset.frames, "steps" to preset.steps, "mode" to "text")
+        expect(spec.id, preset.id)
         val (rec, res) = Runs.track("generate", spec.id, params) { run ->
             withContext(Dispatchers.Default) {
                 engine?.close(); engine = null; enginePack = null  // the NPU graphs are not needed meanwhile
@@ -350,7 +367,7 @@ object Jobs {
             }
         }
         lastRun = rec
-        res?.let { VideoLibrary.writeMeta(it.video, prompt, spec.id) }
+        res?.let { VideoLibrary.writeMeta(it.video, prompt, spec.id, seed = seed, setting = preset.id, mode = "text", totalMs = rec.totalMs) }
         afterFailure(rec)
         if (res != null) { lastVideo = res; lastImage = null }
         else message = when (rec.status) {
@@ -368,6 +385,7 @@ object Jobs {
         val spec = com.vidzy.app.engine.Models.FASTWAN
         val params = mapOf("prompt" to Prefs.promptForLog(prompt), "seed" to seed, "size" to "480x480",
             "frames" to 49, "steps" to 3, "mode" to "image")
+        expect(spec.id, "")
         val (rec, res) = Runs.track("generate", spec.id, params) { run ->
             withContext(Dispatchers.Default) {
                 closeAll()  // the other engines' graphs and native contexts are not needed meanwhile
@@ -380,7 +398,7 @@ object Jobs {
             }
         }
         lastRun = rec
-        res?.let { VideoLibrary.writeMeta(it.video, prompt, spec.id) }
+        res?.let { VideoLibrary.writeMeta(it.video, prompt, spec.id, seed = seed, mode = "image", totalMs = rec.totalMs) }
         afterFailure(rec)
         if (res != null) { lastVideo = res; lastImage = null }
         else message = when (rec.status) {
@@ -498,12 +516,14 @@ object Jobs {
                         BenchTarget.NEODRAGON -> engineFor(ctx).generate(GenRequest(BENCH_PROMPT, BENCH_SEED, quality, null, checkpoint = false), run,
                             videoFile(ctx, run.id), cancelCheck()) { p ->
                             update(JobState(JobKind.BENCHMARK, p.step, p.fraction, p.detail, i, count))
-                        }.also { lastVideo = it; VideoLibrary.writeMeta(it.video, BENCH_PROMPT, run.model, bench = true) }
+                        }.also { lastVideo = it; VideoLibrary.writeMeta(it.video, BENCH_PROMPT, run.model, bench = true,
+                            seed = BENCH_SEED, setting = quality.name, mode = "text") }
                         BenchTarget.WAN21 -> {
                             val preset = Models.WAN21.presets.first { it.id == (if (quality == Quality.DRAFT) "draft" else "normal") }
                             wanFor(ctx, Models.WAN21).generate(WanRequest(BENCH_PROMPT, BENCH_SEED, preset), run, videoFile(ctx, run.id), cancelCheck()) { p ->
                                 update(JobState(JobKind.BENCHMARK, p.step, p.fraction, p.detail, i, count, model = Models.WAN21.id))
-                            }.also { lastVideo = it; VideoLibrary.writeMeta(it.video, BENCH_PROMPT, run.model, bench = true) }
+                            }.also { lastVideo = it; VideoLibrary.writeMeta(it.video, BENCH_PROMPT, run.model, bench = true,
+                                seed = BENCH_SEED, setting = preset.id, mode = "text") }
                         }
                     }
                 }

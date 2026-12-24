@@ -17,6 +17,7 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Movie
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -181,4 +182,57 @@ fun Thumb(f: File, size: androidx.compose.ui.unit.Dp = 56.dp) {
         if (b != null) Image(b.asImageBitmap(), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         else Icon(if (VideoLibrary.isImage(f)) Icons.Rounded.Image else Icons.Rounded.Movie, null, tint = C.Faint, modifier = Modifier.size(24.dp))
     }
+}
+
+/** Plain words for the heat chip: "תקין" up to "חם מאוד" (Android's thermal status). */
+internal fun heatLabel(status: Int, batteryC: Float): String? {
+    if (status < 0 && batteryC <= 0f) return null
+    val name = com.vidzy.app.log.Sensors.thermalName(status).takeIf { status >= 0 }
+    val temp = if (batteryC > 0f) Fmt.ltr("${Math.round(batteryC)}°") else null
+    return "חום: " + listOfNotNull(name, temp).joinToString(" · ")
+}
+
+/**
+ * Small heat chip (Android's thermal status and the battery temperature), read every 5 seconds.
+ * Inverted from "חם" (status 2) up, and while a run waits to cool down. Hidden when the phone says nothing.
+ */
+@Composable
+fun HeatChip() {
+    rememberNow(5000)
+    val status = com.vidzy.app.log.Sensors.thermal()
+    val b = com.vidzy.app.log.Sensors.battery()
+    val text = heatLabel(status, b.tempC) ?: return
+    Chip(text, strong = status >= 2 || Jobs.active?.cooling == true)
+}
+
+/** The heat guard paused the run: say so plainly, inverted (no color in this design). */
+@Composable
+fun CoolingNote() {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(C.Text).padding(12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Rounded.Thermostat, null, tint = C.OnPrimary, modifier = Modifier.size(20.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(COOLING_TEXT, color = C.OnPrimary, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+    }
+}
+
+const val COOLING_TEXT = "הטלפון חם, היצירה תמשיך לבד כשיתקרר"
+
+/** "נשארו בערך 4 דקות" under a running generation (TimeEstimate: past runs and the pace so far). */
+@Composable
+fun RemainingText(s: JobState) {
+    val now = rememberNow()
+    val left = TimeEstimate.remainingMs(now - s.startedAt, s.fraction, Jobs.expectMs)
+    Text(when {
+        left == null -> "מחשב כמה זמן נשאר…"
+        left < 5_000 -> "כמעט מוכן"
+        else -> "נשארו בערך " + TimeEstimate.he(left)
+    }, color = C.Sub, fontSize = 12.sp)
+}
+
+/** "טיוטה", "רגיל": the name of a Wan preset or a Neodragon quality saved with a result. */
+fun settingLabel(model: String?, setting: String?): String? {
+    if (setting.isNullOrBlank()) return null
+    Models.byId(model ?: "")?.presets?.firstOrNull { it.id == setting }?.let { return it.he }
+    return com.vidzy.app.engine.Quality.entries.firstOrNull { it.name == setting }?.he
 }

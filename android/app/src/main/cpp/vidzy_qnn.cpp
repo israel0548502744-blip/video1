@@ -3,7 +3,9 @@
 // Ported from neodragon-demo's ndqnn.cpp (https://github.com/AbrahamPaulJ/neodragon-demo),
 // Copyright (c) 2026, the neodragon-demo contributors, The Clear BSD License
 // (BSD-3-Clause-Clear); full text in docs/THIRD_PARTY.md.
-// Changes: JNI entry points renamed to com.vidzy.app.engine.QnnNative; log tag "vidzy_qnn".
+// Changes: JNI entry points renamed to com.vidzy.app.engine.QnnNative; log tag "vidzy_qnn";
+// load() drops the page cache only when asked (see there); preload() pins a runtime's stub
+// before the backend is opened; backendBuildId() and lastContextMs() for the run reports.
 // Built only when the QNN SDK headers are present (native/fetch_qnn_headers.py); the QNN
 // libraries themselves come from the qnn-runtime AAR and are dlopen'd at run time.
 //
@@ -56,6 +58,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -81,6 +84,13 @@
 namespace {
 
 std::string g_err;  // last error, surfaced to Kotlin as an exception message
+long long g_lastContextMs = -1;  // contextCreateFromBinary time of the last load, for the reports
+
+long long nowMs() {
+  timespec ts{};
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
 
 bool fail(const std::string& m) {
   g_err = m;
@@ -488,6 +498,40 @@ Java_com_vidzy_app_engine_QnnNative_lastError(JNIEnv* env, jclass) {
   return env->NewStringUTF(g_err.c_str());
 }
 
+/**
+ * dlopen()s a library by absolute path and keeps it for the life of the process. Used for a
+ * QNN runtime outside nativeLibraryDir: libQnnHtp.so opens its stub (libQnnHtpV79Stub.so) by bare
+ * name, and the linker would find the app's own (other version) stub in nativeLibraryDir. Loaded
+ * here first, the bare name resolves to this one (bionic matches loaded libraries by soname).
+ */
+JNIEXPORT jboolean JNICALL
+Java_com_vidzy_app_engine_QnnNative_preload(JNIEnv* env, jclass, jstring jPath) {
+  std::lock_guard<std::mutex> lk(g_mu);
+  const char* path = env->GetStringUTFChars(jPath, nullptr);
+  std::string p(path);
+  env->ReleaseStringUTFChars(jPath, path);
+  void* h = dlopen(p.c_str(), RTLD_NOW | RTLD_GLOBAL);
+  if (!h) { fail(std::string("dlopen ") + p + ": " + dlerror()); return JNI_FALSE; }
+  LOGI("preloaded %s", p.c_str());
+  return JNI_TRUE;  // never dlclose'd: the backend uses it until the process ends
+}
+
+/** The backend's build id (e.g. "v2.49.0.260730..."), or "" before init / if not reported. */
+JNIEXPORT jstring JNICALL
+Java_com_vidzy_app_engine_QnnNative_backendBuildId(JNIEnv* env, jclass) {
+  std::lock_guard<std::mutex> lk(g_mu);
+  const char* id = nullptr;
+  if (!g_be.ready || !g_be.qnn.backendGetBuildId || g_be.qnn.backendGetBuildId(&id) != QNN_SUCCESS || !id)
+    return env->NewStringUTF("");
+  return env->NewStringUTF(id);
+}
+
+/** contextCreateFromBinary time of the last load() in ms (-1 before any). */
+JNIEXPORT jlong JNICALL
+Java_com_vidzy_app_engine_QnnNative_lastContextMs(JNIEnv*, jclass) {
+  return (jlong)g_lastContextMs;
+}
+
 JNIEXPORT jboolean JNICALL
 Java_com_vidzy_app_engine_QnnNative_init(JNIEnv* env, jclass, jstring jBackend, jstring jSystem,
                                        jstring jSkelDir) {
@@ -504,7 +548,7 @@ Java_com_vidzy_app_engine_QnnNative_init(JNIEnv* env, jclass, jstring jBackend, 
 
 /** Load a context binary and keep it resident. Returns 0 on failure. */
 JNIEXPORT jlong JNICALL
-Java_com_vidzy_app_engine_QnnNative_load(JNIEnv* env, jclass, jstring jPath) {
+Java_com_vidzy_app_engine_QnnNative_load(JNIEnv* env, jclass, jstring jPath, jboolean jDropCache) {
   std::lock_guard<std::mutex> lk(g_mu);
   if (!g_be.ready) { fail("backend not initialised"); return 0; }
 
@@ -527,16 +571,26 @@ Java_com_vidzy_app_engine_QnnNative_load(JNIEnv* env, jclass, jstring jPath) {
   // The pages are read once, front to back, and never needed again.
   madvise(blob, sz, MADV_SEQUENTIAL);
 
-  // After the context exists, the file's pages are dropped from the page cache too: they are
-  // clean and reclaimable, but 1.5 GB of them per MMDiT stage left the kernel reclaiming under
-  // pressure exactly while the next stage loaded (lmkd kills on that pressure, not on "free").
+  // Page cache, decided per graph by the caller (GraphKeep.dropPageCache):
+  //  - graphs read once per run (text encoders, SSD-1B, VAE encoder): the file's pages are
+  //    dropped after the context exists (POSIX_FADV_DONTNEED). They are clean and reclaimable,
+  //    but gigabytes of them left the kernel reclaiming under pressure while the next big graph
+  //    loaded (lmkd kills on that pressure, not on "free").
+  //  - the MMDiT stages: NOT dropped. They are now loaded once per video and pinned for the whole
+  //    loop, so the old reason (reclaim while the next stage reloaded, 12 times per video) is gone,
+  //    and dropping made every load -- including the next video's -- a 1.5 GB read off flash
+  //    (4-6 s each on apk-14). Kept, the next load is served from RAM, as in the reference app,
+  //    which never drops the cache. Android still reclaims these pages first under pressure.
   struct MapGuard {
-    void* p; size_t n; int fd;
+    void* p; size_t n; int fd; bool drop;
     ~MapGuard() {
       if (p) munmap(p, n);
-      if (fd >= 0) { posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED); close(fd); }
+      if (fd >= 0) {
+        if (drop) posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
+        close(fd);
+      }
     }
-  } guard{blob, sz, fd};
+  } guard{blob, sz, fd, jDropCache == JNI_TRUE};
 
   auto m = std::make_unique<Model>();
 
@@ -576,15 +630,18 @@ Java_com_vidzy_app_engine_QnnNative_load(JNIEnv* env, jclass, jstring jPath) {
     return 0;
   }
 
+  long long t0 = nowMs();
   if (g_be.qnn.contextCreateFromBinary(g_be.backend, g_be.device, nullptr, blob,
                                        sz, &m->context, nullptr) != QNN_SUCCESS) {
     fail("contextCreateFromBinary failed for " + p);
     return 0;
   }
+  g_lastContextMs = nowMs() - t0;
   if (!bindTensors(m.get(), graphs[0])) return 0;
 
-  LOGI("loaded %s (%.2f MB, %zu in, %zu out)", p.c_str(), sz / 1048576.0,
-       m->inputs.size(), m->outputs.size());
+  LOGI("loaded %s (%.2f MB, %zu in, %zu out, context %lld ms, page cache %s)", p.c_str(),
+       sz / 1048576.0, m->inputs.size(), m->outputs.size(), g_lastContextMs,
+       guard.drop ? "dropped" : "kept");
   return (jlong)(intptr_t)m.release();
 }
 

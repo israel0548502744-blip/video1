@@ -40,7 +40,7 @@ jobs:
           path: |
             android/app/src/main/cpp/third_party
             android/app/.cxx
-          key: native-${{ hashFiles('native/fetch_sdcpp.sh', 'android/app/src/main/cpp/**/*.cpp', 'android/app/src/main/cpp/CMakeLists.txt') }}
+          key: native-${{ hashFiles('native/fetch_sdcpp.sh', 'native/fetch_qnn_runtime.py', 'android/app/src/main/cpp/**/*.cpp', 'android/app/src/main/cpp/CMakeLists.txt') }}
 
       # The signing key comes only from the repo's Actions secrets (never committed).
       - name: Signing key

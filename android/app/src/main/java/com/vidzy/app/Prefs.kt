@@ -21,6 +21,9 @@ object Prefs {
     var packUrl by mutableStateOf(""); private set
     /** Experimental: run Wan's video model on the GPU (OpenCL). Read when the engine loads. */
     var gpuExperimental by mutableStateOf(false); private set
+    /** Neodragon opens the QNN 2.49 runtime its binaries were compiled with, when the build bundles it
+     *  (QnnRuntime). Read when the NPU runner starts (once per app process). */
+    var qnnMatchNeodragon by mutableStateOf(true); private set
     /** App version and CPU/GPU of the last Wan self-test that passed ("" before one passed). */
     var wanSelfTestPassed = ""; private set
     /** The engine mode the Wan self-test picked on this phone (see WanSelfTest.MODES). */
@@ -33,6 +36,7 @@ object Prefs {
         dark = p.getBoolean("dark", true)
         packUrl = p.getString("pack_url", "") ?: ""
         gpuExperimental = p.getBoolean("gpu_experimental", false)
+        qnnMatchNeodragon = p.getBoolean("qnn_match_neodragon", true)
         wanSelfTestPassed = p.getString("wan_selftest", "") ?: ""
         wanMode = p.getString("wan_mode", "default") ?: "default"
         L.verbose = debugMode
@@ -42,6 +46,7 @@ object Prefs {
     fun saveIncludePrompts(on: Boolean) { includePrompts = on; sp?.edit()?.putBoolean("prompts", on)?.apply(); L.i("settings", "include prompts ${if (on) "on" else "off"}") }
     fun saveDark(on: Boolean) { dark = on; sp?.edit()?.putBoolean("dark", on)?.apply(); L.i("settings", "look ${if (on) "dark" else "light"}") }
     fun saveGpuExperimental(on: Boolean) { gpuExperimental = on; sp?.edit()?.putBoolean("gpu_experimental", on)?.apply(); L.i("settings", "experimental GPU ${if (on) "on" else "off"}") }
+    fun saveQnnMatchNeodragon(on: Boolean) { qnnMatchNeodragon = on; sp?.edit()?.putBoolean("qnn_match_neodragon", on)?.apply(); L.i("settings", "QNN 2.49 runtime for Neodragon ${if (on) "on" else "off"}") }
     fun saveWanMode(id: String) { wanMode = id; sp?.edit()?.putString("wan_mode", id)?.apply() }
     fun saveWanSelfTestPassed(key: String) { wanSelfTestPassed = key; sp?.edit()?.putString("wan_selftest", key)?.apply() }
     fun savePackUrl(url: String) { packUrl = url.trim(); sp?.edit()?.putString("pack_url", packUrl)?.apply(); L.i("settings", "pack url changed") }

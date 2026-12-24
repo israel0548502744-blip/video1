@@ -43,7 +43,7 @@ data class GenResult(val video: File, val poster: Bitmap, val frames: Int, val w
 class Neodragon(private val ctx: Context, private val packDir: File, manifest: Manifest) : AutoCloseable {
     companion object {
         const val PROMPT_MODIFIER = ", cinematic, realistic textures, high detail, natural colours"
-        val STAGE_BIN = arrayOf("mmdit_s0fs", "mmdit_s1fs", "mmdit_s2fs")
+        val STAGE_BIN = GraphKeep.STAGES.toTypedArray()
         const val FPS = 24
         /** How long to wait for a cool-down before going on at a reduced pace (never a stop for that alone). */
         const val MAX_COOL_MS = 3 * 60_000L
@@ -78,6 +78,7 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
         VideoStructure.load(packDir)
         slow = false
         cache.cycle = emptyList()
+        QnnRuntime.active?.let { L.i("neodragon", "QNN runtime $it ${QnnRuntime.buildId}".trim(), run.id) }
         val numStages = VideoStructure.numStages
         val startUnit = VideoStructure.startUnit
         val numUnits = VideoStructure.numUnits
@@ -176,11 +177,19 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
 
         // ---- 4. autoregressive loop -------------------------------------------------------
         val totalCalls = (numUnits - startUnit) * numStages
+        // Nothing that ran before the loop is needed again in this video: close it all (also graphs
+        // a prewarm loaded but this run skipped, e.g. SSD-1B when the user gave a picture).
+        for (n in GraphKeep.ONCE_PER_RUN) cache.release(n)
         // The stage graphs run in a fixed cycle (s0, s1, s2, s0, ...): tell the cache, so when not all
         // three fit it closes the one needed last, not the one needed next.
         cache.cycle = STAGE_BIN.toList()
+        // Load all three once and keep them for every unit (apk-14 reloaded them 12 extra times:
+        // 4-6 s each against <1 s of work). Falls back to the cycle rule if the phone can't hold them.
+        onProgress(Progress("mmdit", (firstUnit - startUnit) * numStages / totalCalls.toFloat(), "טעינת שלבי MMDiT"))
+        val pinned = cache.pin(STAGE_BIN.toList(), run)
+        L.i("neodragon", if (pinned) "MMDiT stages pinned for all units" else "MMDiT stages not pinned: cycle-aware loading", run.id)
         var call = (firstUnit - startUnit) * numStages
-        for (unit in firstUnit until numUnits) {
+        try { for (unit in firstUnit until numUnits) {
             checkCancel()
             thermalGate(run, checkCancel, onProgress, "mmdit", call / totalCalls.toFloat())
             val lat = run.stage("MMDiT יחידה $unit") {
@@ -207,9 +216,12 @@ class Neodragon(private val ctx: Context, private val packDir: File, manifest: M
                 Checkpoint.save(ctx, Checkpoint(run.id, req.prompt, req.seed, req.quality.name, unit + 1, numUnits,
                     pooled, context, t5mask, history.map { Checkpoint.Lat.of(it) }, Checkpoint.Lat.of(noise), rng))
             }
+        } } finally {
+            cache.unpin("MMDiT loop ended")
+            cache.cycle = emptyList()
         }
-        cache.cycle = emptyList()
-        for (n in STAGE_BIN) cache.release(n, keepIfRoom = true)
+        // Freed after the last unit (their file pages stay cached, so the next video loads them faster).
+        for (n in STAGE_BIN) cache.release(n)
         checkCancel()
 
         // ---- 5. decode (+ upscale) straight into the MP4 encoder --------------------------

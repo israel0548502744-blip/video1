@@ -128,11 +128,12 @@ object Models {
                 22_642_902, "04766eac0221b5390b985ae3fdcca652cbb4b1e8b82b28ea7ff89dfad1b1a93f"),
         ),
         presets = listOf(
-            // Spectrum step cache: predicts some late steps instead of running the model (about 3 of
-            // 10 here, about 29% less sampling time in a CPU test). Draft only until a real run on the
-            // phone shows the video quality holds.
-            WanPreset("draft", "טיוטה", "256×256, 17 פריימים (שנייה), 10 צעדים, מפענח מהיר", 256, 256, 17, 10, 6f, 3f, false,
-                extras = "cache.mode=s:spectrum"),
+            // No step cache (2026-12-21): the Spectrum cache ("cache.mode=s:spectrum", ~3 of 10 steps
+            // predicted, ~29% less sampling on the server) was on here when the S25 Ultra turned out
+            // coloured smears. It is not the proven cause, but a prediction from only 4 warm-up steps is
+            // the first thing to rule out, and with 10 steps or fewer there is little to save. The
+            // phone's self-test ladder can still try it (WanSelfTest.MODES).
+            WanPreset("draft", "טיוטה", "256×256, 17 פריימים (שנייה), 10 צעדים, מפענח מהיר", 256, 256, 17, 10, 6f, 3f, false),
             WanPreset("normal", "רגיל", "416×240, 17 פריימים (שנייה), 20 צעדים, מפענח מלא", 416, 240, 17, 20, 6f, 3f, true),
         ),
     )
@@ -213,8 +214,8 @@ object Models {
 
     /**
      * Wan 2.1 T2V 1.3B distilled with rCM: 4 steps (or 2) and no CFG, so one model pass per step
-     * instead of two. The app's draft today runs ~14 passes (10 steps x 2, ~3 skipped by the step
-     * cache) and "normal" 40, so the expected sampling speed-up at the same size is ~3.5x and ~10x.
+     * instead of two. The app's draft today runs 20 passes (10 steps x 2; its step cache
+     * was removed 2026-12-21) and "normal" 40, so the expected sampling speed-up at the same size is ~5x and ~10x.
      *
      * Source: worstcoder/rcm-Wan, rCM_Wan2.1_T2V_1.3B_480p.pt (2.84 GB, bf16 PyTorch file; the
      * repo is tagged Apache-2.0 and is the reproduction the NVlabs/rcm code (Apache-2.0) runs).

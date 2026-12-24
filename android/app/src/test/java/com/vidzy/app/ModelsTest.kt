@@ -83,6 +83,13 @@ class ModelsTest {
         assertTrue(Models.WAN21.presets.all { it.method == "euler" })
     }
 
+    @Test fun fewStepPresetsHaveNoStepCache() {
+        // A step cache predicts steps from a few warm-up steps; with 10 steps or fewer it saves little and
+        // was on when the S25 turned out smears (2026-12-21), so no preset of 10 steps or fewer uses one.
+        for (m in listOf(Models.WAN21, Models.WAN22_5B, Models.WAN21_RCM)) for (p in m.presets)
+            if (p.steps <= 10) assertTrue("${m.id} ${p.id}", !p.extras.contains("cache.mode"))
+    }
+
     @Test fun wanThreadsLeaveCoresFree() {
         assertEquals(6, WanEngine.threadsFor(8))   // Galaxy S25: 2 prime + 6 performance cores
         assertEquals(6, WanEngine.threadsFor(12))

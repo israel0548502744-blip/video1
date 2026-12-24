@@ -49,10 +49,14 @@ object SdNative {
     @JvmStatic external fun free(handle: Long)
     @JvmStatic external fun cancel(handle: Long)
     @JvmStatic external fun lastError(): String
-    /** One RGB array (width·height·3) per frame, or null (see [lastError]). */
+    /**
+     * One RGB array (width·height·3) per frame, or null (see [lastError]).
+     * [latentPath]: when not null, the final latent (before the decoder) is also saved there as a NumPy
+     * .npy file. If that cannot be done the video is still made the usual way, and [lastError] says why.
+     */
     @JvmStatic external fun generate(handle: Long, prompt: String, negative: String, width: Int, height: Int, frames: Int,
                                      steps: Int, cfg: Float, flowShift: Float, seed: Long, method: String,
-                                     extras: String, listener: SdProgress?): Array<ByteArray>?
+                                     extras: String, latentPath: String?, listener: SdProgress?): Array<ByteArray>?
 
     /** Called from native code for every engine log line at info level and above. */
     @JvmStatic fun onNativeLog(level: Int, text: String) {

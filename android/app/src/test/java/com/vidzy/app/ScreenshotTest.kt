@@ -113,9 +113,9 @@ class ScreenshotTest {
     }
 
     @Test fun create() { Nav.tab = Tab.CREATE; shot("01-create") }
-    @Test fun createEstimate() { wanHistory(); Nav.tab = Tab.CREATE; shot("01d-create-estimate") }
+    @Config(sdk = [34], qualifiers = "w360dp-h1900dp-xxhdpi") @Test fun createEstimate() { wanHistory(); Nav.tab = Tab.CREATE; shot("01d-create-estimate") }
     /** "וריאציה" in the gallery: the create screen filled in, nothing started. */
-    @Test fun createFromGallery() {
+    @Config(sdk = [34], qualifiers = "w360dp-h1900dp-xxhdpi") @Test fun createFromGallery() {
         com.vidzy.app.ui.CreateDraft.pending = com.vidzy.app.ui.Recipe("a lighthouse on a cliff at sunset", 318_204, "wan21_1_3b", "normal", false, false)
         Nav.tab = Tab.CREATE; shot("01e-create-from-gallery")
     }
@@ -127,7 +127,7 @@ class ScreenshotTest {
         shot("02-generating")
     }
     /** A Wan run paused for heat, with an estimate from past runs. */
-    @Test fun generatingCooling() {
+    @Config(sdk = [34], qualifiers = "w360dp-h1900dp-xxhdpi") @Test fun generatingCooling() {
         Nav.tab = Tab.CREATE
         Jobs.expectMs = 420_000
         Jobs.active = JobState(JobKind.GENERATE, "sample", 0.4f, "עוצר לקירור: הסוללה ב-42.4 מעלות",
@@ -149,7 +149,7 @@ class ScreenshotTest {
             }
         }
     }
-    @Test fun videos() {
+    @Config(sdk = [34], qualifiers = "w360dp-h1900dp-xxhdpi") @Test fun videos() {
         val dir = com.vidzy.app.engine.VideoLibrary.dir(ctx).apply { deleteRecursively(); mkdirs() }
         fun v(id: String, prompt: String?, model: String, bench: Boolean = false, seed: Long? = null, setting: String? = null, ms: Long? = null) {
             val f = java.io.File(dir, "$id.mp4").apply { writeBytes(ByteArray(1_400_000)) }

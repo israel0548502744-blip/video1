@@ -52,7 +52,7 @@ class MainActivity : ComponentActivity() {
         openFrom(intent)
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 1) L.i("ui", "notification permission " +
             if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) "granted" else "refused")

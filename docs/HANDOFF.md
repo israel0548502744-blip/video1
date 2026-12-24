@@ -179,6 +179,31 @@ after a successful run (`engine/VideoLibrary.kt`). Videos from before apk-6 have
 list falls back to the run record (the prompt there is often only a hash, so it shows
 "סרטון בלי תיאור").
 
+## UI additions (2026-12-24, NOT run on a phone)
+
+- Time estimate (`ui/TimeEstimate.kt`, pure, `TimeEstimateTest`): the create button says
+  "יצירה · בערך X" from the median of the last 7 successful runs with the same model + preset/quality
+  + video/image (benchmarks of Neodragon and Wan 2.1 count; failed, cancelled and resumed runs do not;
+  nothing shown without history). While running, "נשארו בערך X" blends that typical time with the
+  run's own pace (elapsed / fraction). Image mode now records `output=image` in the run params (older
+  Neodragon "mode=image" runs are ambiguous and skipped).
+- Result details: `<id>.json` also holds seed, setting, mode (text / from a picture) and total_ms;
+  old files still read (missing fields fall back to the run record). The gallery card shows them and
+  has "שוב" (same prompt, seed, settings) and "וריאציה" (new random seed): they fill the create
+  screen (`CreateDraft`) and switch to it; nothing starts by itself. A start picture is not kept, so the
+  user is told to pick it again.
+- Heat chip (`HeatChip`, thermal status + battery °C, inverted from "חם") in the create top bar, the
+  progress card and the tools screen; during a HeatGate pause ("עוצר לקירור" progress line) an inverted
+  note says "הטלפון חם, היצירה תמשיך לבד כשיתקרר", also in the notification.
+- Seed is under a collapsible "מתקדם". The bottom bar is now יצירה / גלריה / מודלים / כלים; the tools
+  screen opens the benchmark and the reports (with back arrows) and warns when notifications are off.
+- Notification: "· N%" in the title, step or heat text, "נשארו בערך" as subtext, a "ביטול" action
+  (`CancelReceiver` → Jobs.cancel). The done notification (app in background only) shows the image or the
+  video's first frame and opens the create screen. The permission is asked only while not granted.
+
+Untested on the phone: the notification layout, the cancel action, the thumbnail, the estimate
+against real runs, the heat chip's readings.
+
 ## The pack
 
 Neodragon graphs come from the community port AbrahamPaulJ/neodragon-demo (Clear BSD), which runs

@@ -272,6 +272,15 @@ private fun SettingsPane() {
                 Spacer(Modifier.height(8.dp))
                 Text(Gpu.lastNote, color = C.Sub, fontSize = 12.sp)
             }
+            RowDivider()
+            ToggleRow("ספריות NPU תואמות ל-Neodragon",
+                "מריץ את Neodragon עם ספריות ה-NPU של ${Fmt.ltr("QAIRT 2.49")}, הגרסה שבה נבנו הקבצים שלו. עוד לא נבדק בטלפון. " +
+                    "אחרי Neodragon, הרצה של FastWan דורשת לסגור ולפתוח את האפליקציה. נכנס לתוקף אחרי סגירה ופתיחה של האפליקציה.",
+                Prefs.qnnMatchNeodragon) { Prefs.saveQnnMatchNeodragon(it) }
+            if (com.vidzy.app.engine.QnnRuntime.note.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(com.vidzy.app.engine.QnnRuntime.note, color = C.Sub, fontSize = 12.sp)
+            }
         }
         Section(title = "מראה") {
             ToggleRow("לבן על שחור", "כבוי: שחור על לבן", Prefs.dark) { Prefs.saveDark(it) }

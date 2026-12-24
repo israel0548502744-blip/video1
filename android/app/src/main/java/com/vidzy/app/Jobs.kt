@@ -90,15 +90,20 @@ object Jobs {
         return wan.getOrPut(spec.id) { WanEngine(spec, Packs.dir(ctx, spec.id)).also { it.mode = WanSelfTest.mode(Prefs.wanMode) } }
     }
 
+    @Synchronized
     private fun closeAll() {
         engine?.close(); engine = null; enginePack = null
         wan.values.forEach { it.close() }; wan.clear()
+        prewarm = com.vidzy.app.engine.Prewarm.State.IDLE
     }
 
     val busy get() = active != null
 
     private fun launch(ctx: Context, kind: JobKind, body: suspend () -> Unit) {
         if (busy) { message = "כבר רצה משימה: ${active?.kind?.he}"; return }
+        // A prewarm stops issuing loads (one in flight finishes and is reused by a generation).
+        stopPrewarm("${kind.name.lowercase()} started")
+        prewarm = com.vidzy.app.engine.Prewarm.State.IDLE
         cancelFlag = false
         message = null
         active = JobState(kind)
@@ -147,6 +152,7 @@ object Jobs {
 
     private fun cancelCheck(): () -> Unit = { if (cancelFlag) throw kotlinx.coroutines.CancellationException("בוטל") }
 
+    @Synchronized
     private fun engineFor(ctx: Context): Neodragon {
         val m = Packs.manifest(ctx, Packs.NEODRAGON) ?: throw IllegalStateException("המודל Neodragon לא מותקן. אפשר להוריד אותו במסך המודלים")
         // Raw QNN binaries (no graphs in the manifest): check the chip and the NPU runner before
@@ -167,9 +173,16 @@ object Jobs {
      */
     fun trim(level: Int, evictIdle: Boolean) {
         if (!busy) {
-            if (!evictIdle) return
+            stopPrewarm("onTrimMemory level $level")
+            if (!evictIdle) {
+                // Running low while idle: let go of prewarmed / kept NPU graphs, keep the engines.
+                val e = engine ?: return
+                Thread({ runCatching { e.cache.trim("onTrimMemory level $level (idle)") } }, "vidzy-trim").start()
+                return
+            }
             if (engine != null || wan.isNotEmpty()) L.i("job", "trim memory (level $level): closing loaded models")
-            closeAll()
+            // Off the main thread: a close waits for a prewarm load in flight.
+            Thread({ closeAll() }, "vidzy-trim").start()
             return
         }
         val e = engine ?: return
@@ -178,6 +191,79 @@ object Jobs {
     }
 
     private fun videoFile(ctx: Context, runId: String) = File(ctx.filesDir, "videos/$runId.mp4")
+
+    // ---- prewarm ---------------------------------------------------------------------------
+
+    /**
+     * Loads Neodragon's first-frame graphs in the background while the user types (see
+     * [com.vidzy.app.engine.Prewarm]): the first video then starts warm instead of spending ~5 s
+     * loading CLIP-G and the SSD-1B UNet. Best effort: loads only what fits without closing
+     * anything, stops when a job starts, on low memory, or when another model is chosen.
+     */
+    var prewarm by mutableStateOf(com.vidzy.app.engine.Prewarm.State.IDLE); private set
+    private var prewarmJob: Job? = null
+    private var prewarmWant: List<String> = emptyList()
+    @Volatile private var prewarmStopFlag = false
+    /** What the last prewarm loaded (graph -> ms), noted into the next generation's run. */
+    private val prewarmed = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private val prewarmLock = Any()
+
+    /** From the main thread (the create screen): only launches, never waits for a load. */
+    fun startPrewarm(ctx: Context, graphs: List<String>): Unit = synchronized(prewarmLock) {
+        if (busy || graphs.isEmpty()) return
+        if (prewarmJob?.isActive == true && prewarmWant == graphs) return
+        prewarmStopFlag = true            // a different list: the running one stops after its load
+        val prev = prewarmJob
+        prewarmWant = graphs
+        prewarmJob = scope.launch(Dispatchers.IO) {
+            prev?.join()
+            prewarmStopFlag = false
+            prewarm = com.vidzy.app.engine.Prewarm.State.LOADING
+            L.i("prewarm", "start: $graphs", extra = mapOf("avail_mb" to Mem.availMb()))
+            val e = try { engineFor(ctx) } catch (t: Throwable) {
+                L.i("prewarm", "skipped: ${t.message}"); prewarm = com.vidzy.app.engine.Prewarm.State.IDLE; return@launch
+            }
+            var done = 0
+            for (g in graphs) {
+                if (prewarmStopFlag || busy) { L.i("prewarm", "stopped before $g"); break }
+                val ms = try { e.cache.preload(g) } catch (t: Throwable) { L.w("prewarm", "$g failed: ${t.message}"); null }
+                if (ms == null) break                  // no room (or no runner): don't push further
+                if (ms > 0) prewarmed[g] = ms
+                L.i("prewarm", if (ms > 0) "loaded $g in $ms ms" else "$g already loaded", extra = mapOf("avail_mb" to Mem.availMb()))
+                done++
+            }
+            prewarm = com.vidzy.app.engine.Prewarm.after(done, graphs.size, prewarmStopFlag)
+        }
+    }
+
+    /** Stops issuing prewarm loads; what is loaded stays (a generation reuses it). */
+    fun stopPrewarm(why: String) {
+        if (prewarmJob?.isActive != true) return
+        prewarmStopFlag = true
+        L.i("prewarm", "stop: $why")
+    }
+
+    /** Another model was chosen: stop and close the Neodragon graphs (nothing runs meanwhile). */
+    fun dropPrewarm(why: String) {
+        stopPrewarm(why)
+        if (busy) return
+        val e = engine ?: return
+        prewarmed.clear()
+        prewarm = com.vidzy.app.engine.Prewarm.State.IDLE
+        scope.launch(Dispatchers.IO) {
+            prewarmJob?.join()
+            if (!busy) runCatching { e.cache.trim("prewarm dropped: $why") }
+        }
+    }
+
+    /** Notes the prewarm's loads into [run] (they happened before it started) and forgets them. */
+    private fun notePrewarm(run: Run) {
+        if (prewarmed.isEmpty()) return
+        val all = HashMap(prewarmed); prewarmed.clear()
+        run.note("prewarm", all.values.sum(), mapOf("graphs" to all.entries.joinToString(",") { "${it.key}:${it.value}ms" }))
+        L.i("prewarm", "run ${run.id} starts with prewarmed graphs: ${all.keys}", run.id)
+    }
 
     // ---- generate --------------------------------------------------------------------------
 
@@ -207,6 +293,7 @@ object Jobs {
             withContext(Dispatchers.Default) {
                 wan.values.forEach { it.close() }; wan.clear()  // Wan's CPU weights are not needed meanwhile
                 val e = engineFor(ctx)
+                notePrewarm(run)
                 e.generate(req, run, videoFile(ctx, run.id), cancelCheck()) { p ->
                     update(JobState(JobKind.GENERATE, p.step, p.fraction, p.detail))
                 }
@@ -232,6 +319,7 @@ object Jobs {
         val (rec, res) = Runs.track("generate", "neodragon", params) { run ->
             withContext(Dispatchers.Default) {
                 wan.values.forEach { it.close() }; wan.clear()
+                notePrewarm(run)
                 engineFor(ctx).image(GenRequest(prompt, seed, quality), run, File(ctx.filesDir, "videos/${run.id}.png"), cancelCheck()) { p ->
                     update(JobState(JobKind.GENERATE, p.step, p.fraction, p.detail, model = IMAGE_MODEL))
                 }

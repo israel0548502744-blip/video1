@@ -207,7 +207,7 @@ The old path still works: on Linux x86 with QAIRT 2.49+,
 then copy the folder to the phone and use "ייבוא חבילה מתיקייה בטלפון".
 
 A context binary needs a runtime at least as new as its compiler: 2.49 binaries on the app's
-2.51 runtime is fine. Any recompile must pin onnxruntime==1.29.0 (IR 13; newer ORT writes IR 14,
+2.51 runtime is fine (Neodragon can now also use the bundled 2.49 runtime, see "Neodragon speed"). Any recompile must pin onnxruntime==1.29.0 (IR 13; newer ORT writes IR 14,
 which the phone's ORT rejects).
 
 ## Memory
@@ -223,9 +223,69 @@ run on the phone yet: before every load, `GraphKeep.fits` needs free RAM minus t
 kept graphs close one at a time (other graphs first, then the MMDiT stage needed last in the
 s0, s1, s2 cycle; plain LRU closed the one needed next). Every keep/free decision is logged
 (`qnn` area, with avail/need/open MB). onTrimMemory (RUNNING_LOW/CRITICAL, BACKGROUND+) during
-a run closes the kept graphs except the one executing. Native load drops the binary's page
-cache after the context exists (posix_fadvise DONTNEED); execute dequantizes straight into the
-Java arrays.
+a run closes the kept graphs except the one executing. Execute dequantizes straight into the
+Java arrays. The MMDiT loop itself now pins its stages, see "Neodragon speed" below.
+
+## Neodragon speed (2026-12-21, NOT built in CI or run on a phone yet)
+
+apk-14 on the S25 Ultra: one 49-frame video took 2:09; the MMDiT stages s0/s1/s2 (~1.5 GB each)
+were reloaded for each of the 6 units (4-6 s load against <1 s of work). The reference app
+(neodragon-demo, same phone, same binaries) does it in 23.5-26.9 s: its residency probe had all
+three stages loaded with 1541 MB still free (docs/e2e-budget.md there), it never drops the page
+cache, and it preloads the first-frame graphs while the user types.
+
+1. **Pinned MMDiT stages** (`GraphKeep.LOOP_MARGIN_MB` = 900, `QnnDirectCache.pin`). Before unit 1,
+   every graph used once per run (`GraphKeep.ONCE_PER_RUN`: CLIP-L/G, cliplp, DistilT5, ctxadapt,
+   SSD-1B UNet + VAE decoder, VAE encoder) is closed, then s0, s1, s2 are loaded once (each must
+   leave 900 MB free, checked before with its size and after with what is really free) and kept
+   until the last unit, never evicted. Log: one `keep: <stage> (<MB>) pinned for the whole MMDiT
+   loop` line per stage, run note `mmdit_pinned_mb`. If a stage would leave less than 900 MB, a
+   load fails, or Android reports low memory, the pin is dropped (`pin: not all MMDiT stages fit
+   (...)` with the reason, note `mmdit_pin_failed`) and the old cycle-aware rule (1536 MB) goes on.
+   A pinned stage whose free RAM falls below 900 MB before a call, or onTrimMemory, also drops the
+   pin. After the loop the stages are freed. Expected: 3 stage loads per video instead of up to 18.
+2. **Page cache** (vidzy_qnn.cpp `load(path, dropPageCache)`, `GraphKeep.dropPageCache`):
+   POSIX_FADV_DONTNEED only for graphs read once per run; the MMDiT stage files stay cached, so
+   loads (this video's and the next one's) come from RAM rather than 1.5 GB off flash. The load
+   log line now has `context_ms` (contextCreateFromBinary alone) and `page_cache`.
+3. **Prewarm** (`Prewarm`, `Jobs.startPrewarm`): with Neodragon chosen in the create screen, the
+   pack ready and nothing running, CLIP-G, SSD-1B UNet, CLIP-L and the SSD-1B VAE decoder load in
+   the background (only CLIP-G when a start picture is chosen for a video), biggest first, only
+   while they fit under the normal 1536 MB margin without closing anything. A job start stops it
+   (a load in flight finishes and the generation reuses it); onTrimMemory while idle stops it and
+   frees the kept graphs; choosing a Wan/FastWan model frees them. Log area `prewarm`; the next
+   run gets a `prewarm` note with the graphs and their load times. The create screen shows one
+   grey line while it loads / when it is ready.
+4. **QNN 2.49 runtime for Neodragon** (`QnnRuntime`, `native/fetch_qnn_runtime.py`, setting
+   "ספריות NPU תואמות ל-Neodragon", on by default). The CI reads libQnnHtp.so, libQnnSystem.so,
+   libQnnHtpV79Stub.so (lib/aarch64-android) and libQnnHtpV79Skel.so (lib/hexagon-v79/unsigned)
+   out of the same public QAIRT 2.49.0.260730 zip the headers come from (HTTP Range, ~20 MB of
+   entries), writes them with a sha256 manifest to assets `qnn_runtime/2.49.0.260730/`. The app
+   copies them to `files/qnn_runtime/2.49.0.260730/` (checked against the manifest), sets
+   ADSP_LIBRARY_PATH to that folder first, dlopens the 2.49 stub by path (so libQnnHtp's own
+   dlopen of "libQnnHtpV79Stub.so" finds it and not the app's 2.51 stub: bionic matches loaded
+   libraries by soname), then opens the 2.49 backend. The log says which runtime opened, its
+   build id and init time (`runtime 2.49.0.260730 opened in N ms`); the report's device block has
+   `qnn_neodragon`. Limits:
+   - One process holds one runtime. ORT's QNN EP opens "libQnnHtp.so" by bare name, so after
+     Neodragon ran on 2.49, FastWan (or a converted ORT pack) stops with a Hebrew "close and
+     reopen the app" message (`QnnRuntime.beforeOrtQnn`); if ORT loaded 2.51 first, Neodragon uses
+     2.51 for the rest of that process. The NPU check runs in its own process and is unaffected.
+   - If the app dies while 2.49 starts (marker `files/qnn_runtime_starting`), or 2.49 fails to
+     start, the setting turns itself off (a restart is needed then: 2.49's stub is already loaded).
+   - Local builds can't reach softwarecenter.qualcomm.com, so they have no 2.49 files and always use
+     2.51. The file hashes are not pinned yet (they can't be read here); the first CI log prints
+     them (`fetch_qnn_runtime.py`): copy them into a pinned list like the headers' one.
+   - Untested assumptions: that dlopen from the app's files folder is allowed (W^X allows mmap-exec
+     of app data for dlopen; only exec() is blocked), that the 2.49 stub has DT_SONAME
+     libQnnHtpV79Stub.so, and that the DSP takes an unsigned skel from that folder.
+   Whether 2.49 actually loads faster than 2.51 is unknown: compare `context_ms` / stage load times
+   in two reports with the setting on and off (it takes effect after an app restart).
+
+What to check on the phone first: one Neodragon video (draft), then the report: the three
+`טעינת mmdit_s*fs (נשאר לכל הלולאה)` stages once each, no `(#2)` stage loads, `keep: ... pinned`
+lines, the `runtime ... opened` line, and the total time. Then a second video right away (page
+cache warm, prewarm on): stage loads should be shorter.
 
 Heat (Neodragon only, `ThermalGuard.NPU`): pause at status SEVERE or headroom 1.0 (battery 45 °C,
 43 °C charging, as a safety net only); resume below SEVERE, 0.95 and 42 °C. If it does not cool in

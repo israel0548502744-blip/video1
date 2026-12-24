@@ -79,6 +79,15 @@ fun CreateScreen() {
         if (spec.backend == Backend.NPU) QnnNative.unsupportedChip(Device.chip(), android.os.Build.SOC_MODEL) else null
     }
 
+    // Prewarm: with Neodragon chosen, its pack ready and nothing running, load the first-frame
+    // graphs in the background while the prompt is typed; choosing another model lets them go.
+    val isNeodragon = spec.id == Packs.NEODRAGON
+    val warm = com.vidzy.app.engine.Prewarm.graphs(isNeodragon, ready, Jobs.active != null, npuWhy == null, image != null && !imageMode)
+    LaunchedEffect(warm, isNeodragon) {
+        if (warm.isNotEmpty()) Jobs.startPrewarm(ctx.applicationContext, warm)
+        else if (!isNeodragon) Jobs.dropPrewarm("model ${spec.id} chosen")
+    }
+
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) image = runCatching {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { d, info, _ ->
@@ -104,6 +113,11 @@ fun CreateScreen() {
                 imageMode -> "רץ על ה-NPU של הטלפון: רק השלב הראשון של Neodragon (SSD-1B) מצייר תמונה אחת, בכמה שניות."
                 else -> "רץ על ה-NPU של הטלפון: 49 פריימים, 2 שניות."
             }, color = C.Sub, fontSize = 12.sp)
+            if (isNeodragon && Jobs.active == null) when (Jobs.prewarm) {
+                com.vidzy.app.engine.Prewarm.State.LOADING -> Text("טוען את המודל מראש ברקע, כדי שהיצירה תתחיל מהר יותר.", color = C.Faint, fontSize = 11.sp)
+                com.vidzy.app.engine.Prewarm.State.READY -> Text("המודל טעון ומוכן: היצירה תתחיל מיד.", color = C.Faint, fontSize = 11.sp)
+                else -> {}
+            }
             if (!isWan && !isFastWan) {
                 Spacer(Modifier.height(10.dp))
                 Segmented(listOf(false, true), makeImage, { if (it) "תמונה" else "סרטון" }) { makeImage = it }

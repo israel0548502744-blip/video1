@@ -50,6 +50,58 @@ the progress stage names on the phone, cancel during sampling (sd_cancel_generat
 the progress callback; tested only that progress arrives), the GitHub raw URL for taew2_1 from the
 phone (it is the same file as on the Hugging Face mirror ionden/taew2.1, same SHA-256).
 
+## Wan 2.1 smears on the S25 (investigated 2026-12-21..24, cause NOT found yet)
+
+The S25 Ultra made blocky saturated green/magenta/cyan/yellow smears with a vertical seam in the
+middle (draft: 256×256, 17 frames, 10 steps, euler, cfg 6, shift 3, seed 42, 6 threads, Spectrum,
+taew2_1, mmap, run_once). The same settings are right on x86, an ARM gcc build and the NDK build under
+qemu (qemu only at 128×128, 5 frames, 2-4 steps).
+
+What was tried in the cloud (x86 sd-cli at the pin 25168e5, draft settings, app negative prompt):
+- Low-memory paths. Faked MemAvailable = 2000 MB with an LD_PRELOAD shim on /proc/meminfo (the
+  phone plans from MemAvailable minus 1 GB): the auto-fit plan drops to 976 MiB for weights, but with
+  mmap the weights stay file-mapped, every graph runs in 1 segment, and the video is **bit-identical**
+  to the normal run (MAE 0.00 over 17 frames). `--max-ram 1` gives the same plan. In the source,
+  segmented compute is never used on the CPU backend (`execution_engine.cpp`: `can_segment` needs a
+  non-CPU backend), and upstream's 4aaf34b ("double loads under pressure") only changes which
+  RAM/VRAM copies are evicted for GPU offload. So the memory paths are very unlikely on the CPU, and
+  the pin was **not** moved.
+- DiT at the real draft size on ARM: one conditional DiT pass (256×256×17, 1280 tokens) from saved
+  inputs, x86 vs the NDK build under qemu-aarch64 with 6 threads: ARM_RESULT_PLACEHOLDER
+- Not reproducible in the cloud: qemu runs threads on x86's strong memory order, so a thread race that
+  only shows on real ARM cores cannot appear there; the "t4"/"t1" self-test modes cover that.
+
+Gap found: the self-test is 128×128, 5 frames (128 tokens). A fault that only shows at the draft size
+(1280 tokens) passes it, so the ladder never starts. That fits a phone that passed the self-test and
+then made smears.
+
+What changed in the app:
+- Draft preset: no Spectrum step cache (a test checks that no preset with 10 steps or fewer has one).
+- `WanSelfTest.MODES` ladder, each mode adds one change: default → nocache → noprefetch
+  (`disable_prefetch`, `disable_segmented_compute`) → nofit (`auto_fit=b:0` too) → noflash → t4 → t1
+  (the last three keep the nofit switches). A mode the engine rejects counts as a failed try. The log
+  says "self-test passed in mode X". In test mode, Reports → settings → "אבחון Wan" picks a mode by hand
+  (the self-test then runs again from that mode before the next video).
+- Save the latent (test mode, same section, off by default): every Wan run also writes
+  `files/latents/<run>.npy` + `<run>.json` (settings, decoder, mode, threads; 4 newest kept), and the
+  full report zip has them under `latents/`. Decode on a server with
+  `python3 convert/decode_latent.py latents/<run>.npy --sd-cli <sd-cli> --models <folder with taew2_1 /
+  wan_2.1_vae> --out x.webm [--compare server.npy]` (prints the latent's range, NaN share and, with
+  --compare, the difference per latent column, where a middle seam would show).
+  How: sd_generate_video does not return the latent, but its DGL program does. The JNI makes one call
+  that only captures that program (logged at debug level just before it runs; the log callback cancels
+  it before any model loads), then runs it with sd_dgl_run on the context's own DGL context. If that
+  fails, the video is made the normal way and the log says why. The program line (it holds the prompt)
+  is no longer passed to logcat.
+  Tested with a host build of vidzy_sd.cpp + a Java harness on x86 (self-test settings, nofit mode
+  options): frames vs the self-test reference MAE 0.25 / corr 1.000, latent 32 KB, the decode script
+  gives the same frames (MAE 2.2, webm compression).
+
+Next step on the phone: Reports → test mode on → "אבחון Wan" → save latent on → one draft video
+(seed 42, "a plant growing") → export the full report. Decode the latent here: a smeared decode of
+the phone's latent means the DiT/sampler is wrong on the phone (then try modes noflash, t4, t1 by hand);
+a clean decode means the phone's decoder is the problem.
+
 ## Wan on the NPU (Qualcomm AI Hub, not in the app yet)
 
 `convert/wan_export.py` → `convert/aihub_compile.py` (precompiled_qnn_onnx, QAIRT 2.51) → profiled
@@ -170,7 +222,7 @@ backend; the text encoder and the decoder stay on the CPU (`backend=s:diffusion=
 - NPU accuracy: the fp16 chain check showed error building up across blocks (blocks0 chain SNR
   29 dB). Needs a look before the NPU path goes into the app.
 - Thread count: cpu-speed agent set cores-2 (6 on the S25). Benchmark 6 vs 8 on the phone.
-- Spectrum step cache is on the Wan 2.1 draft preset; remove it if draft quality looks worse.
+- Spectrum step cache: removed from the Wan 2.1 draft (2026-12-21, see "Wan 2.1 smears on the S25").
 
 ## Videos tab
 

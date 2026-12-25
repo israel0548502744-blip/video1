@@ -153,5 +153,10 @@ class ScreenshotTest {
     }
     @Test fun bench() { Nav.tab = Tab.BENCH; shot("04-bench") }
     @Test fun reports() { Nav.tab = Tab.REPORTS; shot("05-reports") }
+    @Test fun reportsSettingsTestMode() {
+        // The Wan diagnostic section (save the latent, engine mode) shows only in test mode.
+        Prefs.saveDebug(true)
+        try { shot("05b-reports-settings-test-mode") { com.vidzy.app.ui.SettingsPane() } } finally { Prefs.saveDebug(false) }
+    }
     @Test fun runDetail() { Nav.tab = Tab.REPORTS; Nav.openRun = "r1215-2210"; shot("06-run-detail") }
 }

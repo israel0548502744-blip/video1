@@ -254,7 +254,7 @@ private fun LogLine(ev: Event) {
 }
 
 @Composable
-private fun SettingsPane() {
+internal fun SettingsPane() {
     val ctx = LocalContext.current
     var confirm by remember { mutableStateOf(false) }
     val files = remember(L.tick.intValue / 50) { L.files() }

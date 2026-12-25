@@ -1,0 +1,36 @@
+# Wan 2.1 engine check, part 1 (on x86): encodes the prompt once, saves the text conditioning,
+# the start noise and the sigmas, then one Euler step (one conditional DiT pass, no CFG) at the
+# draft size. Part 2 (wan_step_load.dgl) repeats the step on another build (e.g. the NDK build under
+# qemu-aarch64) from the saved inputs; compare the two step*.npy with numpy.
+#   sd-cli -M dgl --script wan_step_save.dgl --dgl-arg dit=... --dgl-arg te=... --dgl-arg tae=... \
+#     --dgl-arg crossattn_out=crossattn.npy --dgl-arg start_out=start.npy --dgl-arg sigmas_out=sigmas.npy --dgl-arg step_out=step_x86.npy
+var {
+    dit = "wan.gguf"
+    te = "umt5.gguf"
+    tae = "taew2_1.safetensors"
+    prompt = "a plant growing"
+    W = 256
+    H = 256
+    F = 17
+    crossattn_out = "crossattn.npy"
+    start_out = "start.npy"
+    sigmas_out = "sigmas.npy"
+    step_out = "step_x86.npy"
+}
+fn main() {
+    model = load_dit(dit, family = "wan2")
+    text = load_text_encoder(te, family = "wan2", t5_path = te)
+    vae = load_tae(tae, family = "wan2")
+    base = tensor::zeros(latent_shape(vae, width = W, height = H, frames = F))
+    positive = encode_prompt(text, prompt, width = W, height = H, clip_skip = 0)
+    pos = predictor(model, positive, circular_x = false, circular_y = false, guidance = 3.5, prediction = "auto")
+    sigmas = make_sigmas(pos, latent = base, steps = 10, scheduler = "discrete", flow_shift = 3.0)
+    rng = make_rng("cuda", seed = 42)
+    start = add_noise(pos, base, tensor::randn_like(base, rng = rng), sigma = sigmas[0])
+    a = tensor::save(crossattn_out, positive.crossattn)
+    b = tensor::save(start_out, start)
+    c = tensor::save(sigmas_out, sigmas)
+    step1 = sample(start, sigmas[:2], predict = pos, method = "euler", rng = rng, eta = 0.0)
+    d = tensor::save(step_out, step1)
+    return {done = [a, b, c, d]}
+}

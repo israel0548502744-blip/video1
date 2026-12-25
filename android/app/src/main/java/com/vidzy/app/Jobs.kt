@@ -361,7 +361,14 @@ object Jobs {
             withContext(Dispatchers.Default) {
                 engine?.close(); engine = null; enginePack = null  // the NPU graphs are not needed meanwhile
                 if (spec.id == Models.WAN21.id) wanSelfTest(ctx, spec, run)
-                wanFor(ctx, spec).generate(WanRequest(prompt, seed, preset), run, videoFile(ctx, run.id), cancelCheck()) { p ->
+                val engine = wanFor(ctx, spec)
+                // Hidden diagnostic (reports > test mode): keep the model's final latent for the report.
+                val latent = if (Prefs.debugMode && Prefs.saveLatent) com.vidzy.app.engine.Latents.fileFor(ctx, run.id).also { f ->
+                    f.parentFile?.mkdirs()
+                    File(f.parentFile, "${run.id}.json").writeText(com.vidzy.app.engine.Latents.meta(spec, preset, seed, engine.mode, engine.threadsFor(preset), run.id))
+                    com.vidzy.app.engine.Latents.prune(ctx)
+                } else null
+                engine.generate(WanRequest(prompt, seed, preset), run, videoFile(ctx, run.id), cancelCheck(), latent) { p ->
                     update(JobState(JobKind.GENERATE, p.step, p.fraction, p.detail, model = spec.id))
                 }
             }
@@ -426,14 +433,23 @@ object Jobs {
         val engine = wanFor(ctx, spec)
         val ref = WanSelfTest.reference(ctx)
         fun test(what: String): WanSelfTest.Result {
-            val r = engine.selfTest(ref, run, cancelCheck()) { p ->
-                update(JobState(JobKind.GENERATE, p.step, p.fraction, "בדיקת תקינות של המנוע ($what) · " + p.detail, model = spec.id))
+            val r = try {
+                engine.selfTest(ref, run, cancelCheck()) { p ->
+                    update(JobState(JobKind.GENERATE, p.step, p.fraction, "בדיקת תקינות של המנוע ($what) · " + p.detail, model = spec.id))
+                }
+            } catch (e: Exception) {
+                // A diagnostic mode the engine rejects counts as a failed try; cancel and the heat stop still end the run.
+                if (e is kotlinx.coroutines.CancellationException || e is com.vidzy.app.log.ThermalStop || cancelFlag ||
+                    engine.mode == WanSelfTest.MODES[0]) throw e
+                L.w("wan", "self-test in mode ${engine.mode.id} failed to run: ${e.message}", run.id)
+                engine.close()
+                WanSelfTest.Result(255f, 0f, 0)
             }
             L.i("wan", "self-test [$what, mode ${engine.mode.id}]: ${r.summary()}", run.id)
             return r
         }
         var r = test(if (gpu) "GPU" else engine.mode.label)
-        if (r.ok) { Prefs.saveWanSelfTestPassed(key); return }
+        if (r.ok) { L.i("wan", "self-test passed in mode ${engine.mode.id}", run.id); Prefs.saveWanSelfTestPassed(key); return }
         val notes = mutableListOf<String>()
         if (gpu) {
             // The GPU is the likeliest culprit: stop using it and check the CPU instead.
@@ -455,11 +471,25 @@ object Jobs {
             throw IllegalStateException("בדיקת התקינות של Wan נכשלה בכל דרכי ההרצה: המנוע מייצר תמונה שגויה בטלפון הזה (${r.summary()}). " +
                 "הפרטים במסך דוחות. כדאי להעתיק את הדוח ולשלוח אותו.")
         }
+        L.i("wan", "self-test passed in mode ${engine.mode.id} (after failing in the modes before it)", run.id)
         if (engine.mode != WanSelfTest.MODES[0]) notes += "המנוע עובר לדרך הרצה בטוחה יותר: ${engine.mode.label}."
         Prefs.saveWanMode(engine.mode.id)
         wan.values.forEach { it.mode = engine.mode }
         Prefs.saveWanSelfTestPassed("${BuildConfig.VERSION_CODE}:cpu")
         if (notes.isNotEmpty()) message = notes.joinToString(" ")
+    }
+
+    /**
+     * Test mode: run Wan in [id] (see [WanSelfTest.MODES]) from now on. The self-test runs again before
+     * the next Wan 2.1 video, starting from this mode, so a phone-side diagnostic run says in the log
+     * whether this mode passes.
+     */
+    fun setWanMode(id: String) {
+        val m = WanSelfTest.mode(id)
+        Prefs.saveWanMode(m.id)
+        Prefs.saveWanSelfTestPassed("")
+        wan.values.forEach { it.mode = m }
+        L.i("wan", "engine mode set by hand: ${m.id}; the self-test runs again before the next video")
     }
 
     /** Out of memory: close every loaded graph so the app stays alive, and say so plainly. */

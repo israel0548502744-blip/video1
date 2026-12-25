@@ -1,6 +1,7 @@
 package com.vidzy.app.ui
 
 import com.vidzy.app.engine.Gpu
+import com.vidzy.app.engine.WanSelfTest
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -253,7 +254,7 @@ private fun LogLine(ev: Event) {
 }
 
 @Composable
-private fun SettingsPane() {
+internal fun SettingsPane() {
     val ctx = LocalContext.current
     var confirm by remember { mutableStateOf(false) }
     val files = remember(L.tick.intValue / 50) { L.files() }
@@ -281,6 +282,17 @@ private fun SettingsPane() {
                 Spacer(Modifier.height(8.dp))
                 Text(com.vidzy.app.engine.QnnRuntime.note, color = C.Sub, fontSize = 12.sp)
             }
+        }
+        if (Prefs.debugMode) Section(title = "אבחון Wan (מצב בדיקה)") {
+            ToggleRow("שמירת ה-latent של כל סרטון Wan",
+                "שומר את התוצאה של המודל לפני הפענוח (כ-320KB לסרטון, 4 אחרונים) ומצרף אותה לדוח המלא. כך אפשר לפענח אותה בשרת ולדעת אם הבעיה במודל או במפענח.",
+                Prefs.saveLatent) { Prefs.saveSaveLatent(it) }
+            RowDivider()
+            Spacer(Modifier.height(8.dp))
+            Text("דרך ההרצה של המנוע: ${WanSelfTest.mode(Prefs.wanMode).label}", color = C.Text, fontSize = 14.sp)
+            Text("בחירה כאן מריצה שוב את בדיקת התקינות לפני הסרטון הבא, החל מהדרך שנבחרה.", color = C.Sub, fontSize = 12.sp)
+            Spacer(Modifier.height(8.dp))
+            ChoiceChips(WanSelfTest.MODES, WanSelfTest.mode(Prefs.wanMode), { it.label }) { Jobs.setWanMode(it.id) }
         }
         Section(title = "מראה") {
             ToggleRow("לבן על שחור", "כבוי: שחור על לבן", Prefs.dark) { Prefs.saveDark(it) }

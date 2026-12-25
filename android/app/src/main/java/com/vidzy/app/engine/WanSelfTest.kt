@@ -30,17 +30,37 @@ object WanSelfTest {
     /**
      * Ways to run the engine, tried in order when the self-test fails on the CPU. The engine's own
      * math is right on the server and under ARM emulation, so a phone-only failure most likely sits
-     * in a fast path the emulator does not stress: flash attention (half-precision sums) or the
-     * split of work between threads. The first mode that passes is kept for every run.
+     * in a path the emulator does not stress: the step cache, the low-memory paths (weight prefetch,
+     * segmented compute, auto-fit planning from the phone's free RAM), flash attention (half-precision
+     * sums) or the split of work between threads. The first mode that passes is kept for every run.
+     *
+     * [contextExtras] go to the engine when it is created, [generationExtras] to each generation;
+     * [noStepCache] drops any step cache ("cache.mode=...") the preset asks for.
+     * In test mode the reports screen can also pick a mode by hand (a diagnostic run on the phone).
      */
-    data class Mode(val id: String, val label: String, val contextExtras: String, val threads: Int)
+    data class Mode(val id: String, val label: String, val contextExtras: String, val threads: Int,
+                    val generationExtras: String = "", val noStepCache: Boolean = false)
+    /** The memory-path options every mode after "noprefetch" keeps (cheap on the CPU: they change planning, not math). */
+    private const val NO_PREFETCH = "disable_prefetch=b:1;disable_segmented_compute=b:1"
+    private const val NO_FIT = "auto_fit=b:0;$NO_PREFETCH"
+    /** Each mode adds one change to the one before it (the last three keep "nofit"), so the first that passes names the cause. */
     val MODES = listOf(
         Mode("default", "רגיל", "", 0),
-        Mode("noflash", "בלי flash attention", "attn_type=s:off", 0),
-        Mode("t4", "4 תהליכונים", "", 4),
-        Mode("t1", "תהליכון אחד, בלי flash attention", "attn_type=s:off", 1),
+        Mode("nocache", "בלי מטמון צעדים", "", 0, noStepCache = true),
+        Mode("noprefetch", "בלי טעינה מראש ובלי חישוב במקטעים", NO_PREFETCH, 0, noStepCache = true),
+        Mode("nofit", "בלי התאמת זיכרון אוטומטית", NO_FIT, 0, noStepCache = true),
+        Mode("noflash", "בלי flash attention", "attn_type=s:off;$NO_FIT", 0, noStepCache = true),
+        Mode("t4", "4 תהליכונים", NO_FIT, 4, noStepCache = true),
+        Mode("t1", "תהליכון אחד, בלי flash attention", "attn_type=s:off;$NO_FIT", 1, noStepCache = true),
     )
     fun mode(id: String) = MODES.firstOrNull { it.id == id } ?: MODES[0]
+
+    /** The generation options a preset runs with in [mode]: its own, minus a step cache if the mode drops it, plus the mode's. */
+    fun generationExtras(preset: String, mode: Mode): String {
+        val own = preset.split(';').filter { it.isNotBlank() }
+            .filterNot { mode.noStepCache && it.trim().startsWith("cache.") }
+        return (own + mode.generationExtras.split(';').filter { it.isNotBlank() }).joinToString(";")
+    }
 
     class Reference(val frames: Int, val pixels: ByteArray, val prompt: String = PROMPT, val seed: Long = SEED)
 

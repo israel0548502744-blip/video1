@@ -29,7 +29,7 @@ object Latents {
 
     /** Run ids whose files go, newest [keep] kept (run ids sort by time). */
     fun toDelete(runIds: Collection<String>, keep: Int = KEEP): Set<String> =
-        runIds.toSortedSet().reversed().drop(keep).toSet()
+        runIds.distinct().sortedDescending().drop(keep).toSet()
 
     /** Removes all but the newest [KEEP] latents (and their .json). */
     fun prune(ctx: Context) {

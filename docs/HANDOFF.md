@@ -51,6 +51,92 @@ the progress stage names on the phone, cancel during sampling (sd_cancel_generat
 the progress callback; tested only that progress arrives), the GitHub raw URL for taew2_1 from the
 phone (it is the same file as on the Hugging Face mirror ionden/taew2.1, same SHA-256).
 
+## Wan 2.1 smears on the S25 (investigated 2026-12-21..24, cause NOT found yet)
+
+The S25 Ultra made blocky saturated green/magenta/cyan/yellow smears with a vertical seam in the
+middle (draft: 256×256, 17 frames, 10 steps, euler, cfg 6, shift 3, seed 42, 6 threads, Spectrum,
+taew2_1, mmap, run_once). The same settings are right on x86, an ARM gcc build and the NDK build under
+qemu (qemu only at 128×128, 5 frames, 2-4 steps).
+
+What was tried in the cloud (x86 sd-cli at the pin 25168e5, draft settings, app negative prompt):
+- Low-memory paths. Faked MemAvailable = 2000 MB with an LD_PRELOAD shim on /proc/meminfo (the
+  phone plans from MemAvailable minus 1 GB): the auto-fit plan drops to 976 MiB for weights, but with
+  mmap the weights stay file-mapped, every graph runs in 1 segment, and the video is **bit-identical**
+  to the normal run (MAE 0.00 over 17 frames). `--max-ram 1` gives the same plan. In the source,
+  segmented compute is never used on the CPU backend (`execution_engine.cpp`: `can_segment` needs a
+  non-CPU backend), and upstream's 4aaf34b ("double loads under pressure") only changes which
+  RAM/VRAM copies are evicted for GPU offload. So the memory paths are very unlikely on the CPU, and
+  the pin was **not** moved.
+- DiT at the real draft size on ARM: one conditional DiT pass (256×256×17, 1280 tokens) from saved
+  inputs, x86 vs the NDK build under qemu-aarch64 with 6 threads (flash attention on, as on the phone): the same result (step change correlation
+  0.999997, mean relative difference 0.2-0.3% in every latent column, no NaN, no seam). So at the
+  real size the ARM kernels, flash attention in fp16 and the 6-thread split are right, at least under
+  emulation. Scripts: `convert/dgl/wan_step_save.dgl` on x86 (encodes the prompt, saves crossattn,
+  start noise, sigmas, one step), then `convert/dgl/wan_step_load.dgl` on the ARM build; 113 s on
+  x86, 44 min in qemu.
+- Tiny decoder (taew2_1) at the draft size on ARM: decoding the same 256×256×17 latent with the NDK
+  build under qemu (6 threads) gives the x86 frames (MAE 0.018 of 255, max 1, same in every column
+  band: no seam). 27 min in qemu.
+- Not reproducible in the cloud: qemu runs threads on x86's strong memory order, so a thread race that
+  only shows on real ARM cores cannot appear there; the "t4"/"t1" self-test modes cover that.
+
+Gap found: the self-test is 128×128, 5 frames (128 tokens). A fault that only shows at the draft size
+(1280 tokens) passes it, so the ladder never starts. That fits a phone that passed the self-test and
+then made smears.
+
+What changed in the app:
+- Draft preset: no Spectrum step cache (a test checks that no preset with 10 steps or fewer has one).
+- `WanSelfTest.MODES` ladder, each mode adds one change: default → nocache → noprefetch
+  (`disable_prefetch`, `disable_segmented_compute`) → nofit (`auto_fit=b:0` too) → noflash → t4 → t1
+  (the last three keep the nofit switches). A mode the engine rejects counts as a failed try. The log
+  says "self-test passed in mode X". In test mode, Reports → settings → "אבחון Wan" picks a mode by hand
+  (the self-test then runs again from that mode before the next video).
+- Save the latent (test mode, same section, off by default): every Wan run also writes
+  `files/latents/<run>.npy` + `<run>.json` (settings, decoder, mode, threads; 4 newest kept), and the
+  full report zip has them under `latents/`. Decode on a server with
+  `python3 convert/decode_latent.py latents/<run>.npy --sd-cli <sd-cli> --models <folder with taew2_1 /
+  wan_2.1_vae> --out x.webm [--compare server.npy]` (prints the latent's range, NaN share and, with
+  --compare, the difference per latent column, where a middle seam would show).
+  How: sd_generate_video does not return the latent, but its DGL program does. The JNI makes one call
+  that only captures that program (logged at debug level just before it runs; the log callback cancels
+  it before any model loads), then runs it with sd_dgl_run on the context's own DGL context. If that
+  fails, the video is made the normal way and the log says why. The program line (it holds the prompt)
+  is no longer passed to logcat.
+  Tested with a host build of vidzy_sd.cpp + a Java harness on x86 (self-test settings, nofit mode
+  options): frames vs the self-test reference MAE 0.25 / corr 1.000, latent 32 KB, the decode script
+  gives the same frames (MAE 2.2, webm compression).
+
+Next step on the phone: Reports → test mode on → "אבחון Wan" → save latent on → one draft video
+(seed 42, "a plant growing") → export the full report. Decode the latent here: a smeared decode of
+the phone's latent means the DiT/sampler is wrong on the phone (then try modes noflash, t4, t1 by hand);
+a clean decode means the phone's decoder is the problem.
+
+## Distilled Wan on the CPU (2026-12-25, server-verified, NOT run on a phone)
+
+Two step-distilled Wan models through the same stable-diffusion.cpp path (pin 25168e5), details and
+all numbers in docs/DISTILLED_WAN.md, license evidence in docs/legal-evidence/:
+- **FastWan 2.2 TI2V 5B (CPU)** (`Models.FASTWAN_CPU`, id fastwan22_ti2v_5b_cpu, create screen "Wan 2.2
+  מהיר"): downloadable. Q6_K GGUF from PatiPix/FastWan2.2-TI2V-5B-GGUF (pinned commit, 4.14 GB, saved as
+  `Wan2.2-TI2V-5B-FastWan-Q6_K.gguf`) + Wan 2.2's umT5 and taew2_2 (hard-linked). Preset 480×832, 13
+  frames, 3 steps, lcm, cfg 1, sigmas 1, 0.757, 0.522, 0. Server: 140 s total with sd-cli (37 s/step),
+  128 s through the JNI bridge (35 s/step, peak 4.4 GB with run_once); a clear fox in snow. 320×576 came
+  out blotchy, so no smaller preset. Our own Q4_K (2.85 GB, 29 s/step, same look) is not hosted.
+- **rCM Wan 2.1 1.3B** (`Models.WAN21_RCM`, id wan21_1_3b_rcm): converted (`tools/rcm/convert_rcm.py`, no
+  torch needed, + `sd-cli -M convert --type q8_0`, reproducible bytes) and run: presets 256×256 2 steps
+  (100 s sd-cli, 81 s JNI, peak 3.1 GB with run_once), 416×240 4 steps (254 s), 320×576 4 steps
+  (450 s), all clear foxes. Listed with the chip "ממתין להעלאה" and kept off the create screen
+  because the 1.52 GB GGUF is only on the build server
+  (`/home/user/wanhf/rcm/Wan2.1-T2V-1.3B-rCM-Q8_0.gguf`). **Manual step:** upload it and set
+  `Models.RCM_GGUF_URL` (docs/DISTILLED_WAN.md, "Upload"); size and SHA-256 are already in Models.kt.
+- New: `Availability.NEEDS_UPLOAD`, `ModelSpec.speed` (measured speed line on the models screen, also
+  for Wan 2.1/2.2), `Models.creatable` = the downloadable models, `FewStep.FASTWAN_SIGMAS`; the create
+  screen's model picker wraps two per row (`Segmented(perRow)`), since five names no longer fit one row.
+  Screenshot of the whole models list: `03d-models-all.png`.
+- Not tested: anything on the phone (speed, memory, heat, the hard links between the new packs and
+  the Wan 2.1/2.2 packs, whether the phone's smears also hit these models). First phone test for
+  FastWan: Models → FastWan 2.2 (CPU) download (7.8 GB with umT5, less if Wan 2.2 is installed), then
+  one video with the default prompt.
+
 ## Wan on the NPU (Qualcomm AI Hub, not in the app yet)
 
 `convert/wan_export.py` → `convert/aihub_compile.py` (precompiled_qnn_onnx, QAIRT 2.51) → profiled
@@ -184,13 +270,13 @@ backend; the text encoder and the decoder stay on the CPU (`backend=s:diffusion=
 
 - **~5x faster Wan on the CPU:** a distilled Wan (few steps, no CFG, so one model pass per step
   instead of two). The user wants this, but only after the app works end to end.
-  Candidate chosen and code prepared (2026-12-18): rCM Wan 2.1 1.3B, see docs/DISTILLED_WAN.md.
-  Weights not converted or run yet.
+  Done on the server 2026-12-25 (see "Distilled Wan on the CPU"): FastWan 2.2 5B downloadable,
+  rCM Wan 2.1 1.3B waiting for its upload. Neither run on a phone.
 - GPU (OpenCL Adreno in sd.cpp) only after the CPU path is confirmed on the phone.
 - NPU accuracy: the fp16 chain check showed error building up across blocks (blocks0 chain SNR
   29 dB). Needs a look before the NPU path goes into the app.
 - Thread count: cpu-speed agent set cores-2 (6 on the S25). Benchmark 6 vs 8 on the phone.
-- Spectrum step cache is on the Wan 2.1 draft preset; remove it if draft quality looks worse.
+- Spectrum step cache: removed from the Wan 2.1 draft (2026-12-21, see "Wan 2.1 smears on the S25").
 
 ## Videos tab
 
@@ -198,6 +284,31 @@ Every video is `files/videos/<run id>.mp4`, with `<run id>.json` (prompt, model,
 after a successful run (`engine/VideoLibrary.kt`). Videos from before apk-6 have no .json; the
 list falls back to the run record (the prompt there is often only a hash, so it shows
 "סרטון בלי תיאור").
+
+## UI additions (2026-12-24, NOT run on a phone)
+
+- Time estimate (`ui/TimeEstimate.kt`, pure, `TimeEstimateTest`): the create button says
+  "יצירה · בערך X" from the median of the last 7 successful runs with the same model + preset/quality
+  + video/image (benchmarks of Neodragon and Wan 2.1 count; failed, cancelled and resumed runs do not;
+  nothing shown without history). While running, "נשארו בערך X" blends that typical time with the
+  run's own pace (elapsed / fraction). Image mode now records `output=image` in the run params (older
+  Neodragon "mode=image" runs are ambiguous and skipped).
+- Result details: `<id>.json` also holds seed, setting, mode (text / from a picture) and total_ms;
+  old files still read (missing fields fall back to the run record). The gallery card shows them and
+  has "שוב" (same prompt, seed, settings) and "וריאציה" (new random seed): they fill the create
+  screen (`CreateDraft`) and switch to it; nothing starts by itself. A start picture is not kept, so the
+  user is told to pick it again.
+- Heat chip (`HeatChip`, thermal status + battery °C, inverted from "חם") in the create top bar, the
+  progress card and the tools screen; during a HeatGate pause ("עוצר לקירור" progress line) an inverted
+  note says "הטלפון חם, היצירה תמשיך לבד כשיתקרר", also in the notification.
+- Seed is under a collapsible "מתקדם". The bottom bar is now יצירה / גלריה / מודלים / כלים; the tools
+  screen opens the benchmark and the reports (with back arrows) and warns when notifications are off.
+- Notification: "· N%" in the title, step or heat text, "נשארו בערך" as subtext, a "ביטול" action
+  (`CancelReceiver` → Jobs.cancel). The done notification (app in background only) shows the image or the
+  video's first frame and opens the create screen. The permission is asked only while not granted.
+
+Untested on the phone: the notification layout, the cancel action, the thumbnail, the estimate
+against real runs, the heat chip's readings.
 
 ## The pack
 
@@ -227,7 +338,7 @@ The old path still works: on Linux x86 with QAIRT 2.49+,
 then copy the folder to the phone and use "ייבוא חבילה מתיקייה בטלפון".
 
 A context binary needs a runtime at least as new as its compiler: 2.49 binaries on the app's
-2.51 runtime is fine. Any recompile must pin onnxruntime==1.29.0 (IR 13; newer ORT writes IR 14,
+2.51 runtime is fine (Neodragon can now also use the bundled 2.49 runtime, see "Neodragon speed"). Any recompile must pin onnxruntime==1.29.0 (IR 13; newer ORT writes IR 14,
 which the phone's ORT rejects).
 
 ## Memory
@@ -243,9 +354,69 @@ run on the phone yet: before every load, `GraphKeep.fits` needs free RAM minus t
 kept graphs close one at a time (other graphs first, then the MMDiT stage needed last in the
 s0, s1, s2 cycle; plain LRU closed the one needed next). Every keep/free decision is logged
 (`qnn` area, with avail/need/open MB). onTrimMemory (RUNNING_LOW/CRITICAL, BACKGROUND+) during
-a run closes the kept graphs except the one executing. Native load drops the binary's page
-cache after the context exists (posix_fadvise DONTNEED); execute dequantizes straight into the
-Java arrays.
+a run closes the kept graphs except the one executing. Execute dequantizes straight into the
+Java arrays. The MMDiT loop itself now pins its stages, see "Neodragon speed" below.
+
+## Neodragon speed (2026-12-21, NOT built in CI or run on a phone yet)
+
+apk-14 on the S25 Ultra: one 49-frame video took 2:09; the MMDiT stages s0/s1/s2 (~1.5 GB each)
+were reloaded for each of the 6 units (4-6 s load against <1 s of work). The reference app
+(neodragon-demo, same phone, same binaries) does it in 23.5-26.9 s: its residency probe had all
+three stages loaded with 1541 MB still free (docs/e2e-budget.md there), it never drops the page
+cache, and it preloads the first-frame graphs while the user types.
+
+1. **Pinned MMDiT stages** (`GraphKeep.LOOP_MARGIN_MB` = 900, `QnnDirectCache.pin`). Before unit 1,
+   every graph used once per run (`GraphKeep.ONCE_PER_RUN`: CLIP-L/G, cliplp, DistilT5, ctxadapt,
+   SSD-1B UNet + VAE decoder, VAE encoder) is closed, then s0, s1, s2 are loaded once (each must
+   leave 900 MB free, checked before with its size and after with what is really free) and kept
+   until the last unit, never evicted. Log: one `keep: <stage> (<MB>) pinned for the whole MMDiT
+   loop` line per stage, run note `mmdit_pinned_mb`. If a stage would leave less than 900 MB, a
+   load fails, or Android reports low memory, the pin is dropped (`pin: not all MMDiT stages fit
+   (...)` with the reason, note `mmdit_pin_failed`) and the old cycle-aware rule (1536 MB) goes on.
+   A pinned stage whose free RAM falls below 900 MB before a call, or onTrimMemory, also drops the
+   pin. After the loop the stages are freed. Expected: 3 stage loads per video instead of up to 18.
+2. **Page cache** (vidzy_qnn.cpp `load(path, dropPageCache)`, `GraphKeep.dropPageCache`):
+   POSIX_FADV_DONTNEED only for graphs read once per run; the MMDiT stage files stay cached, so
+   loads (this video's and the next one's) come from RAM rather than 1.5 GB off flash. The load
+   log line now has `context_ms` (contextCreateFromBinary alone) and `page_cache`.
+3. **Prewarm** (`Prewarm`, `Jobs.startPrewarm`): with Neodragon chosen in the create screen, the
+   pack ready and nothing running, CLIP-G, SSD-1B UNet, CLIP-L and the SSD-1B VAE decoder load in
+   the background (only CLIP-G when a start picture is chosen for a video), biggest first, only
+   while they fit under the normal 1536 MB margin without closing anything. A job start stops it
+   (a load in flight finishes and the generation reuses it); onTrimMemory while idle stops it and
+   frees the kept graphs; choosing a Wan/FastWan model frees them. Log area `prewarm`; the next
+   run gets a `prewarm` note with the graphs and their load times. The create screen shows one
+   grey line while it loads / when it is ready.
+4. **QNN 2.49 runtime for Neodragon** (`QnnRuntime`, `native/fetch_qnn_runtime.py`, setting
+   "ספריות NPU תואמות ל-Neodragon", on by default). The CI reads libQnnHtp.so, libQnnSystem.so,
+   libQnnHtpV79Stub.so (lib/aarch64-android) and libQnnHtpV79Skel.so (lib/hexagon-v79/unsigned)
+   out of the same public QAIRT 2.49.0.260730 zip the headers come from (HTTP Range, ~20 MB of
+   entries), writes them with a sha256 manifest to assets `qnn_runtime/2.49.0.260730/`. The app
+   copies them to `files/qnn_runtime/2.49.0.260730/` (checked against the manifest), sets
+   ADSP_LIBRARY_PATH to that folder first, dlopens the 2.49 stub by path (so libQnnHtp's own
+   dlopen of "libQnnHtpV79Stub.so" finds it and not the app's 2.51 stub: bionic matches loaded
+   libraries by soname), then opens the 2.49 backend. The log says which runtime opened, its
+   build id and init time (`runtime 2.49.0.260730 opened in N ms`); the report's device block has
+   `qnn_neodragon`. Limits:
+   - One process holds one runtime. ORT's QNN EP opens "libQnnHtp.so" by bare name, so after
+     Neodragon ran on 2.49, FastWan (or a converted ORT pack) stops with a Hebrew "close and
+     reopen the app" message (`QnnRuntime.beforeOrtQnn`); if ORT loaded 2.51 first, Neodragon uses
+     2.51 for the rest of that process. The NPU check runs in its own process and is unaffected.
+   - If the app dies while 2.49 starts (marker `files/qnn_runtime_starting`), or 2.49 fails to
+     start, the setting turns itself off (a restart is needed then: 2.49's stub is already loaded).
+   - Local builds can't reach softwarecenter.qualcomm.com, so they have no 2.49 files and always use
+     2.51. The file hashes are not pinned yet (they can't be read here); the first CI log prints
+     them (`fetch_qnn_runtime.py`): copy them into a pinned list like the headers' one.
+   - Untested assumptions: that dlopen from the app's files folder is allowed (W^X allows mmap-exec
+     of app data for dlopen; only exec() is blocked), that the 2.49 stub has DT_SONAME
+     libQnnHtpV79Stub.so, and that the DSP takes an unsigned skel from that folder.
+   Whether 2.49 actually loads faster than 2.51 is unknown: compare `context_ms` / stage load times
+   in two reports with the setting on and off (it takes effect after an app restart).
+
+What to check on the phone first: one Neodragon video (draft), then the report: the three
+`טעינת mmdit_s*fs (נשאר לכל הלולאה)` stages once each, no `(#2)` stage loads, `keep: ... pinned`
+lines, the `runtime ... opened` line, and the total time. Then a second video right away (page
+cache warm, prewarm on): stage loads should be shorter.
 
 Heat (Neodragon only, `ThermalGuard.NPU`): pause at status SEVERE or headroom 1.0 (battery 45 °C,
 43 °C charging, as a safety net only); resume below SEVERE, 0.95 and 42 °C. If it does not cool in

@@ -48,6 +48,11 @@
             android:exported="false"
             android:foregroundServiceType="mediaProcessing|dataSync" />
 
+        <!-- The progress notification's cancel button (only this app sends it). -->
+        <receiver
+            android:name=".CancelReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

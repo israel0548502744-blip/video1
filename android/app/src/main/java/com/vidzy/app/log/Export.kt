@@ -50,6 +50,8 @@ object Export {
             Runs.file().takeIf { it.exists() }?.let { putFile("runs.jsonl", it) }
             Crashes.file().takeIf { it.exists() }?.let { putFile("crashes.jsonl", it) }
             put("benchmark.csv", Bench.csv(Runs.all()).toByteArray())
+            // Saved Wan latents (test mode only; decode with convert/decode_latent.py).
+            for (f in com.vidzy.app.engine.Latents.files(ctx)) putFile("latents/${f.name}", f)
         }
         return out
     }

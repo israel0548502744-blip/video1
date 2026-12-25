@@ -19,10 +19,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # The project moved to the public video1 repo after apk-2 (built in the old repo), so builds
-      # here count on from 3: the version number must keep rising for the phone to accept updates.
+      # The version number (versionCode and the apk-N tag) must keep rising for the phone to accept
+      # updates, whichever branch the build comes from. The project moved to the public video1 repo
+      # after apk-2, so builds count on from the run number + 2 (run 24 built apk-26). If that ever
+      # falls behind the newest apk-N release (a renamed workflow restarts the run number), the build
+      # takes the next number after it instead; never below 27 (apk-26 was the last before the merge).
       - name: Build number
-        run: echo "BUILD_NUMBER=$((GITHUB_RUN_NUMBER + 2))" >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BASE=$((GITHUB_RUN_NUMBER + 2))
+          LAST=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[].tag_name' 2>/dev/null \
+            | sed -n 's/^apk-\([0-9][0-9]*\)$/\1/p' | sort -n | tail -1 || true)
+          LAST=${LAST:-0}
+          N=$(( BASE > LAST ? BASE : LAST + 1 ))
+          [ "$N" -ge 27 ] || N=27
+          echo "run $GITHUB_RUN_NUMBER, newest release apk-$LAST: this build is apk-$N"
+          echo "BUILD_NUMBER=$N" >> "$GITHUB_ENV"
 
       - uses: actions/setup-java@v4
         with:
@@ -40,7 +53,7 @@ jobs:
           path: |
             android/app/src/main/cpp/third_party
             android/app/.cxx
-          key: native-${{ hashFiles('native/fetch_sdcpp.sh', 'android/app/src/main/cpp/**/*.cpp', 'android/app/src/main/cpp/CMakeLists.txt') }}
+          key: native-${{ hashFiles('native/fetch_sdcpp.sh', 'native/fetch_qnn_runtime.py', 'android/app/src/main/cpp/**/*.cpp', 'android/app/src/main/cpp/CMakeLists.txt') }}
 
       # The signing key comes only from the repo's Actions secrets (never committed).
       - name: Signing key

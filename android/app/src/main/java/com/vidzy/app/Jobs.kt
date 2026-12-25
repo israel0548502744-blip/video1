@@ -54,7 +54,11 @@ enum class JobKind(val he: String) { GENERATE("יצירת סרטון"), BENCHMAR
 data class JobState(val kind: JobKind, val step: String = "", val fraction: Float = 0f, val detail: String = "",
                     val index: Int = 0, val count: Int = 1, val startedAt: Long = System.currentTimeMillis(),
                     /** Which model's step list the progress screen shows. */
-                    val model: String = Packs.NEODRAGON)
+                    val model: String = Packs.NEODRAGON) {
+    /** The heat guard is waiting for the phone to cool down (HeatGate's progress line). */
+    val cooling get() = detail.startsWith(COOLING_PREFIX)
+    companion object { const val COOLING_PREFIX = "עוצר לקירור" }
+}
 
 /** What the benchmark measures. */
 enum class BenchTarget(val he: String, val detail: String) {
@@ -80,6 +84,13 @@ object Jobs {
     const val IMAGE_MODEL = "neodragon:image"
     var lastRun by mutableStateOf<RunRec?>(null); private set
     var message by mutableStateOf<String?>(null)
+    /** Typical total time of the running generation, from past runs (ui.TimeEstimate); null = no history. */
+    var expectMs by mutableStateOf<Long?>(null); internal set
+
+    /** Looks up how long runs like this one took before; done at the start of each generation. */
+    private fun expect(model: String, setting: String, image: Boolean = false) {
+        expectMs = runCatching { com.vidzy.app.ui.TimeEstimate.typicalMs(Runs.all(), com.vidzy.app.ui.TimeEstimate.key(model, setting, image)) }.getOrNull()
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var job: Job? = null
@@ -95,9 +106,11 @@ object Jobs {
         return wan.getOrPut(spec.id) { WanEngine(spec, Packs.dir(ctx, spec.id)).also { it.mode = WanSelfTest.mode(Prefs.wanMode) } }
     }
 
+    @Synchronized
     internal fun closeAll() {  // post-export: also used by PostJobs
         engine?.close(); engine = null; enginePack = null
         wan.values.forEach { it.close() }; wan.clear()
+        prewarm = com.vidzy.app.engine.Prewarm.State.IDLE
     }
 
     val busy get() = active != null
@@ -105,8 +118,12 @@ object Jobs {
     internal fun launch(ctx: Context, kind: JobKind, body: suspend () -> Unit) {
         if (busy) { message = "כבר רצה משימה: ${active?.kind?.he}"; return }
         com.vidzy.app.lab.Lab.refuse()?.let { message = it; return }  // LAB: nothing starts between two models of a comparison
+        // A prewarm stops issuing loads (one in flight finishes and is reused by a generation).
+        stopPrewarm("${kind.name.lowercase()} started")
+        prewarm = com.vidzy.app.engine.Prewarm.State.IDLE
         cancelFlag = false
         message = null
+        expectMs = null
         active = JobState(kind)
         LivePreview.begin(kind == JobKind.GENERATE)
         val service = WorkService.start(ctx, kind)
@@ -160,6 +177,7 @@ object Jobs {
         return engineFor(ctx)
     }
 
+    @Synchronized
     private fun engineFor(ctx: Context): Neodragon {
         val m = Packs.manifest(ctx, Packs.NEODRAGON) ?: throw IllegalStateException("המודל Neodragon לא מותקן. אפשר להוריד אותו במסך המודלים")
         // Raw QNN binaries (no graphs in the manifest): check the chip and the NPU runner before
@@ -180,9 +198,16 @@ object Jobs {
      */
     fun trim(level: Int, evictIdle: Boolean) {
         if (!busy) {
-            if (!evictIdle) return
+            stopPrewarm("onTrimMemory level $level")
+            if (!evictIdle) {
+                // Running low while idle: let go of prewarmed / kept NPU graphs, keep the engines.
+                val e = engine ?: return
+                Thread({ runCatching { e.cache.trim("onTrimMemory level $level (idle)") } }, "vidzy-trim").start()
+                return
+            }
             if (engine != null || wan.isNotEmpty()) L.i("job", "trim memory (level $level): closing loaded models")
-            closeAll()
+            // Off the main thread: a close waits for a prewarm load in flight.
+            Thread({ closeAll() }, "vidzy-trim").start()
             return
         }
         val e = engine ?: return
@@ -191,6 +216,79 @@ object Jobs {
     }
 
     private fun videoFile(ctx: Context, runId: String) = File(ctx.filesDir, "videos/$runId.mp4")
+
+    // ---- prewarm ---------------------------------------------------------------------------
+
+    /**
+     * Loads Neodragon's first-frame graphs in the background while the user types (see
+     * [com.vidzy.app.engine.Prewarm]): the first video then starts warm instead of spending ~5 s
+     * loading CLIP-G and the SSD-1B UNet. Best effort: loads only what fits without closing
+     * anything, stops when a job starts, on low memory, or when another model is chosen.
+     */
+    var prewarm by mutableStateOf(com.vidzy.app.engine.Prewarm.State.IDLE); private set
+    private var prewarmJob: Job? = null
+    private var prewarmWant: List<String> = emptyList()
+    @Volatile private var prewarmStopFlag = false
+    /** What the last prewarm loaded (graph -> ms), noted into the next generation's run. */
+    private val prewarmed = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    private val prewarmLock = Any()
+
+    /** From the main thread (the create screen): only launches, never waits for a load. */
+    fun startPrewarm(ctx: Context, graphs: List<String>): Unit = synchronized(prewarmLock) {
+        if (busy || graphs.isEmpty()) return
+        if (prewarmJob?.isActive == true && prewarmWant == graphs) return
+        prewarmStopFlag = true            // a different list: the running one stops after its load
+        val prev = prewarmJob
+        prewarmWant = graphs
+        prewarmJob = scope.launch(Dispatchers.IO) {
+            prev?.join()
+            prewarmStopFlag = false
+            prewarm = com.vidzy.app.engine.Prewarm.State.LOADING
+            L.i("prewarm", "start: $graphs", extra = mapOf("avail_mb" to Mem.availMb()))
+            val e = try { engineFor(ctx) } catch (t: Throwable) {
+                L.i("prewarm", "skipped: ${t.message}"); prewarm = com.vidzy.app.engine.Prewarm.State.IDLE; return@launch
+            }
+            var done = 0
+            for (g in graphs) {
+                if (prewarmStopFlag || busy) { L.i("prewarm", "stopped before $g"); break }
+                val ms = try { e.cache.preload(g) } catch (t: Throwable) { L.w("prewarm", "$g failed: ${t.message}"); null }
+                if (ms == null) break                  // no room (or no runner): don't push further
+                if (ms > 0) prewarmed[g] = ms
+                L.i("prewarm", if (ms > 0) "loaded $g in $ms ms" else "$g already loaded", extra = mapOf("avail_mb" to Mem.availMb()))
+                done++
+            }
+            prewarm = com.vidzy.app.engine.Prewarm.after(done, graphs.size, prewarmStopFlag)
+        }
+    }
+
+    /** Stops issuing prewarm loads; what is loaded stays (a generation reuses it). */
+    fun stopPrewarm(why: String) {
+        if (prewarmJob?.isActive != true) return
+        prewarmStopFlag = true
+        L.i("prewarm", "stop: $why")
+    }
+
+    /** Another model was chosen: stop and close the Neodragon graphs (nothing runs meanwhile). */
+    fun dropPrewarm(why: String) {
+        stopPrewarm(why)
+        if (busy) return
+        val e = engine ?: return
+        prewarmed.clear()
+        prewarm = com.vidzy.app.engine.Prewarm.State.IDLE
+        scope.launch(Dispatchers.IO) {
+            prewarmJob?.join()
+            if (!busy) runCatching { e.cache.trim("prewarm dropped: $why") }
+        }
+    }
+
+    /** Notes the prewarm's loads into [run] (they happened before it started) and forgets them. */
+    private fun notePrewarm(run: Run) {
+        if (prewarmed.isEmpty()) return
+        val all = HashMap(prewarmed); prewarmed.clear()
+        run.note("prewarm", all.values.sum(), mapOf("graphs" to all.entries.joinToString(",") { "${it.key}:${it.value}ms" }))
+        L.i("prewarm", "run ${run.id} starts with prewarmed graphs: ${all.keys}", run.id)
+    }
 
     // ---- generate --------------------------------------------------------------------------
 
@@ -216,17 +314,20 @@ object Jobs {
     private fun runGenerate(ctx: Context, req: GenRequest, fromImage: Boolean) = launch(ctx, JobKind.GENERATE) {
         val params = mapOf("prompt" to Prefs.promptForLog(req.prompt), "seed" to req.seed, "quality" to req.quality.name,
             "mode" to if (fromImage) "image" else "text", "resumed_from" to req.resume?.runId)
+        if (req.resume == null) expect("neodragon", req.quality.name)
         val (rec, res) = Runs.track("generate", "neodragon", params) { run ->
             withContext(Dispatchers.Default) {
                 wan.values.forEach { it.close() }; wan.clear()  // Wan's CPU weights are not needed meanwhile
                 val e = engineFor(ctx)
+                notePrewarm(run)
                 e.generate(req, run, videoFile(ctx, run.id), cancelCheck()) { p ->
                     update(JobState(JobKind.GENERATE, p.step, p.fraction, p.detail))
                 }
             }
         }
         lastRun = rec
-        res?.let { VideoLibrary.writeMeta(it.video, req.prompt, "neodragon") }
+        res?.let { VideoLibrary.writeMeta(it.video, req.prompt, "neodragon", seed = req.seed, setting = req.quality.name,
+            mode = if (fromImage) "image" else "text", totalMs = rec.totalMs.takeIf { req.resume == null }) }
         // Keep the checkpoint when heat stopped the run (it can go on later); drop it otherwise.
         if (rec.status != Status.THERMAL) Checkpoint.clear(ctx)
         loadPending(ctx)
@@ -241,17 +342,20 @@ object Jobs {
 
     /** Image mode: Neodragon's first stage only (SSD-1B on the NPU), saved as a PNG in the library. */
     fun generateImage(ctx: Context, prompt: String, seed: Long, quality: Quality) = launch(ctx, JobKind.GENERATE) {
-        val params = mapOf("prompt" to Prefs.promptForLog(prompt), "seed" to seed, "quality" to quality.name, "mode" to "image")
+        val params = mapOf("prompt" to Prefs.promptForLog(prompt), "seed" to seed, "quality" to quality.name, "mode" to "image",
+            "output" to "image")
+        expect("neodragon", quality.name, image = true)
         val (rec, res) = Runs.track("generate", "neodragon", params) { run ->
             withContext(Dispatchers.Default) {
                 wan.values.forEach { it.close() }; wan.clear()
+                notePrewarm(run)
                 engineFor(ctx).image(GenRequest(prompt, seed, quality), run, File(ctx.filesDir, "videos/${run.id}.png"), cancelCheck()) { p ->
                     update(JobState(JobKind.GENERATE, p.step, p.fraction, p.detail, model = IMAGE_MODEL))
                 }
             }
         }
         lastRun = rec
-        res?.let { VideoLibrary.writeMeta(it.file, prompt, "neodragon") }
+        res?.let { VideoLibrary.writeMeta(it.file, prompt, "neodragon", seed = seed, setting = quality.name, mode = "text", totalMs = rec.totalMs) }
         afterFailure(rec)
         if (res != null) { lastImage = res; lastVideo = null }
         else message = when (rec.status) {
@@ -265,17 +369,25 @@ object Jobs {
     fun generateWan(ctx: Context, spec: ModelSpec, prompt: String, seed: Long, preset: WanPreset) = launch(ctx, JobKind.GENERATE) {
         val params = mapOf("prompt" to Prefs.promptForLog(prompt), "seed" to seed, "preset" to preset.id,
             "size" to "${preset.width}x${preset.height}", "frames" to preset.frames, "steps" to preset.steps, "mode" to "text")
+        expect(spec.id, preset.id)
         val (rec, res) = Runs.track("generate", spec.id, params) { run ->
             withContext(Dispatchers.Default) {
                 engine?.close(); engine = null; enginePack = null  // the NPU graphs are not needed meanwhile
                 if (spec.id == Models.WAN21.id) wanSelfTest(ctx, spec, run)
-                wanFor(ctx, spec).generate(WanRequest(prompt, seed, preset), run, videoFile(ctx, run.id), cancelCheck()) { p ->
+                val engine = wanFor(ctx, spec)
+                // Hidden diagnostic (reports > test mode): keep the model's final latent for the report.
+                val latent = if (Prefs.debugMode && Prefs.saveLatent) com.vidzy.app.engine.Latents.fileFor(ctx, run.id).also { f ->
+                    f.parentFile?.mkdirs()
+                    File(f.parentFile, "${run.id}.json").writeText(com.vidzy.app.engine.Latents.meta(spec, preset, seed, engine.mode, engine.threadsFor(preset), run.id))
+                    com.vidzy.app.engine.Latents.prune(ctx)
+                } else null
+                engine.generate(WanRequest(prompt, seed, preset), run, videoFile(ctx, run.id), cancelCheck(), latent) { p ->
                     update(JobState(JobKind.GENERATE, p.step, p.fraction, p.detail, model = spec.id))
                 }
             }
         }
         lastRun = rec
-        res?.let { VideoLibrary.writeMeta(it.video, prompt, spec.id) }
+        res?.let { VideoLibrary.writeMeta(it.video, prompt, spec.id, seed = seed, setting = preset.id, mode = "text", totalMs = rec.totalMs) }
         afterFailure(rec)
         if (res != null) { lastVideo = res; lastImage = null }
         else message = when (rec.status) {
@@ -293,6 +405,7 @@ object Jobs {
         val spec = com.vidzy.app.engine.Models.FASTWAN
         val params = mapOf("prompt" to Prefs.promptForLog(prompt), "seed" to seed, "size" to "480x480",
             "frames" to 49, "steps" to 3, "mode" to "image")
+        expect(spec.id, "")
         val (rec, res) = Runs.track("generate", spec.id, params) { run ->
             withContext(Dispatchers.Default) {
                 closeAll()  // the other engines' graphs and native contexts are not needed meanwhile
@@ -305,7 +418,7 @@ object Jobs {
             }
         }
         lastRun = rec
-        res?.let { VideoLibrary.writeMeta(it.video, prompt, spec.id) }
+        res?.let { VideoLibrary.writeMeta(it.video, prompt, spec.id, seed = seed, mode = "image", totalMs = rec.totalMs) }
         afterFailure(rec)
         if (res != null) { lastVideo = res; lastImage = null }
         else message = when (rec.status) {
@@ -383,14 +496,23 @@ object Jobs {
         val engine = wanFor(ctx, spec)
         val ref = WanSelfTest.reference(ctx)
         fun test(what: String): WanSelfTest.Result {
-            val r = engine.selfTest(ref, run, cancelCheck()) { p ->
-                update(JobState(JobKind.GENERATE, p.step, p.fraction, "בדיקת תקינות של המנוע ($what) · " + p.detail, model = spec.id))
+            val r = try {
+                engine.selfTest(ref, run, cancelCheck()) { p ->
+                    update(JobState(JobKind.GENERATE, p.step, p.fraction, "בדיקת תקינות של המנוע ($what) · " + p.detail, model = spec.id))
+                }
+            } catch (e: Exception) {
+                // A diagnostic mode the engine rejects counts as a failed try; cancel and the heat stop still end the run.
+                if (e is kotlinx.coroutines.CancellationException || e is com.vidzy.app.log.ThermalStop || cancelFlag ||
+                    engine.mode == WanSelfTest.MODES[0]) throw e
+                L.w("wan", "self-test in mode ${engine.mode.id} failed to run: ${e.message}", run.id)
+                engine.close()
+                WanSelfTest.Result(255f, 0f, 0)
             }
             L.i("wan", "self-test [$what, mode ${engine.mode.id}]: ${r.summary()}", run.id)
             return r
         }
         var r = test(if (gpu) "GPU" else engine.mode.label)
-        if (r.ok) { Prefs.saveWanSelfTestPassed(key); return }
+        if (r.ok) { L.i("wan", "self-test passed in mode ${engine.mode.id}", run.id); Prefs.saveWanSelfTestPassed(key); return }
         val notes = mutableListOf<String>()
         if (gpu) {
             // The GPU is the likeliest culprit: stop using it and check the CPU instead.
@@ -412,11 +534,25 @@ object Jobs {
             throw IllegalStateException("בדיקת התקינות של Wan נכשלה בכל דרכי ההרצה: המנוע מייצר תמונה שגויה בטלפון הזה (${r.summary()}). " +
                 "הפרטים במסך דוחות. כדאי להעתיק את הדוח ולשלוח אותו.")
         }
+        L.i("wan", "self-test passed in mode ${engine.mode.id} (after failing in the modes before it)", run.id)
         if (engine.mode != WanSelfTest.MODES[0]) notes += "המנוע עובר לדרך הרצה בטוחה יותר: ${engine.mode.label}."
         Prefs.saveWanMode(engine.mode.id)
         wan.values.forEach { it.mode = engine.mode }
         Prefs.saveWanSelfTestPassed("${BuildConfig.VERSION_CODE}:cpu")
         if (notes.isNotEmpty()) message = notes.joinToString(" ")
+    }
+
+    /**
+     * Test mode: run Wan in [id] (see [WanSelfTest.MODES]) from now on. The self-test runs again before
+     * the next Wan 2.1 video, starting from this mode, so a phone-side diagnostic run says in the log
+     * whether this mode passes.
+     */
+    fun setWanMode(id: String) {
+        val m = WanSelfTest.mode(id)
+        Prefs.saveWanMode(m.id)
+        Prefs.saveWanSelfTestPassed("")
+        wan.values.forEach { it.mode = m }
+        L.i("wan", "engine mode set by hand: ${m.id}; the self-test runs again before the next video")
     }
 
     /** Out of memory: close every loaded graph so the app stays alive, and say so plainly. */
@@ -473,12 +609,14 @@ object Jobs {
                         BenchTarget.NEODRAGON -> engineFor(ctx).generate(GenRequest(BENCH_PROMPT, BENCH_SEED, quality, null, checkpoint = false), run,
                             videoFile(ctx, run.id), cancelCheck()) { p ->
                             update(JobState(JobKind.BENCHMARK, p.step, p.fraction, p.detail, i, count))
-                        }.also { lastVideo = it; VideoLibrary.writeMeta(it.video, BENCH_PROMPT, run.model, bench = true) }
+                        }.also { lastVideo = it; VideoLibrary.writeMeta(it.video, BENCH_PROMPT, run.model, bench = true,
+                            seed = BENCH_SEED, setting = quality.name, mode = "text") }
                         BenchTarget.WAN21 -> {
                             val preset = Models.WAN21.presets.first { it.id == (if (quality == Quality.DRAFT) "draft" else "normal") }
                             wanFor(ctx, Models.WAN21).generate(WanRequest(BENCH_PROMPT, BENCH_SEED, preset), run, videoFile(ctx, run.id), cancelCheck()) { p ->
                                 update(JobState(JobKind.BENCHMARK, p.step, p.fraction, p.detail, i, count, model = Models.WAN21.id))
-                            }.also { lastVideo = it; VideoLibrary.writeMeta(it.video, BENCH_PROMPT, run.model, bench = true) }
+                            }.also { lastVideo = it; VideoLibrary.writeMeta(it.video, BENCH_PROMPT, run.model, bench = true,
+                                seed = BENCH_SEED, setting = preset.id, mode = "text") }
                         }
                     }
                 }

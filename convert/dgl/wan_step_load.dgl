@@ -1,0 +1,20 @@
+# Wan 2.1 engine check, part 2 (any build): one Euler step from the inputs wan_step_save.dgl saved.
+# 2026-12-24: NDK build under qemu-aarch64, 6 threads, 256x256x17: matches x86 (corr 0.999997).
+var {
+    dit = "wan.gguf"
+    crossattn_in = "crossattn.npy"
+    start_in = "start.npy"
+    sigmas_in = "sigmas.npy"
+    step_out = "step_arm.npy"
+}
+fn main() {
+    model = load_dit(dit, family = "wan2")
+    positive = {crossattn = tensor::load(crossattn_in)}
+    pos = predictor(model, positive, circular_x = false, circular_y = false, guidance = 3.5, prediction = "auto")
+    start = tensor::load(start_in)
+    sigmas = tensor::load(sigmas_in)
+    rng = make_rng("cuda", seed = 42)
+    step1 = sample(start, sigmas[:2], predict = pos, method = "euler", rng = rng, eta = 0.0)
+    d = tensor::save(step_out, step1)
+    return {done = d}
+}

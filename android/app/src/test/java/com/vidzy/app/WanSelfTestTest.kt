@@ -105,4 +105,35 @@ class WanSelfTestTest {
         assertEquals(m[0], WanSelfTest.mode("no-such-mode"))
         assertEquals("t4", WanSelfTest.mode("t4").id)
     }
+
+    @Test fun diagnosticModesCoverTheLowMemoryPaths() {
+        val m = WanSelfTest.MODES.map { it.id }
+        // In the order they are tried: cheap planning switches first, then the slower math changes.
+        assertEquals(listOf("default", "nocache", "noprefetch", "nofit", "noflash", "t4", "t1"), m)
+        val noprefetch = WanSelfTest.mode("noprefetch").contextExtras
+        assertTrue(noprefetch.contains("disable_prefetch=b:1") && noprefetch.contains("disable_segmented_compute=b:1"))
+        // Each later mode keeps the earlier switches, so the first mode that passes names what fixed it.
+        for (id in listOf("nofit", "noflash", "t4", "t1")) {
+            val e = WanSelfTest.mode(id).contextExtras
+            assertTrue(id, e.contains("auto_fit=b:0") && e.contains("disable_prefetch=b:1"))
+        }
+        assertTrue(WanSelfTest.MODES.drop(1).all { it.noStepCache })
+        assertFalse(WanSelfTest.MODES[0].noStepCache)
+        // No key is given twice to the engine in one mode.
+        for (mode in WanSelfTest.MODES) {
+            val keys = mode.contextExtras.split(';').filter { it.isNotEmpty() }.map { it.substringBefore('=') }
+            assertEquals(mode.id, keys.size, keys.toSet().size)
+        }
+    }
+
+    @Test fun stepCacheIsDroppedOnlyWhenTheModeSaysSo() {
+        val preset = "cache.mode=s:spectrum;sample.sigmas=F:0.9,0.5,0"
+        assertEquals(preset, WanSelfTest.generationExtras(preset, WanSelfTest.mode("default")))
+        assertEquals("sample.sigmas=F:0.9,0.5,0", WanSelfTest.generationExtras(preset, WanSelfTest.mode("nocache")))
+        assertEquals("", WanSelfTest.generationExtras("cache.mode=s:spectrum", WanSelfTest.mode("t1")))
+        assertEquals("", WanSelfTest.generationExtras("", WanSelfTest.mode("default")))
+        val extra = WanSelfTest.Mode("x", "x", "", 0, generationExtras = "cache.mode=s:easycache", noStepCache = true)
+        // The mode's own options come after the preset's, and are not dropped by its own switch.
+        assertEquals("sample.sigmas=F:0.9,0.5,0;cache.mode=s:easycache", WanSelfTest.generationExtras(preset, extra))
+    }
 }

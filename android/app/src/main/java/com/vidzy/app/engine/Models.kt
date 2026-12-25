@@ -13,6 +13,8 @@ enum class Availability(val he: String) {
     NEEDS_CONVERSION("דורש המרה, עוד לא זמין"),
     /** The app's side is written; files or a real run are still missing (NewModels.kt). */
     PREPARING("בהכנה, עוד לא זמין"),
+    /** Converted and run on the server, but the file is not on any download site yet. */
+    NEEDS_UPLOAD("ממתין להעלאה"),
 }
 
 data class RemoteFile(val name: String, val url: String, val size: Long, val sha256: String)
@@ -44,6 +46,8 @@ data class ModelSpec(
     val fps: Int = 16,
     /** What the license asks to pass on to the user, in Hebrew; empty when nothing beyond [license]. */
     val terms: String = "",
+    /** Measured speed in Hebrew (where it was measured), shown on the models screen; "" = none. */
+    val speed: String = "",
 ) {
     val totalBytes get() = files.sumOf { it.size }
 
@@ -68,6 +72,10 @@ object Models {
     val UMT5 = RemoteFile("umt5-xxl-encoder-Q4_K_M.gguf",
         "$HF/city96/umt5-xxl-encoder-gguf/resolve/main/umt5-xxl-encoder-Q4_K_M.gguf",
         3_655_145_312, "17cf97a5bbbc60a646d6105b832b6f657ce904a8a1ad970e4b59df0c67584a40")
+
+    /** Tiny decoder for Wan 2.2 (MIT, madebyollin/taehv). Shared by Wan 2.2 and FastWan on the CPU. */
+    val TAEW2_2 = RemoteFile("taew2_2.safetensors", "https://github.com/madebyollin/taehv/raw/main/safetensors/taew2_2.safetensors",
+        22_848_048, "b84609b2a133d48434bd9636bfcb44bf05168dc436e2d3cecf26256faa1f5325")
 
     /** Abraham Paul Jose's public build of Neodragon for the Snapdragon 8 Elite (BSD-3-Clause-Clear). */
     const val NEODRAGON_REPO = "$HF/AbrahamPJ/neodragon-npu-s25u/resolve/main"
@@ -132,13 +140,15 @@ object Models {
                 22_642_902, "04766eac0221b5390b985ae3fdcca652cbb4b1e8b82b28ea7ff89dfad1b1a93f"),
         ),
         presets = listOf(
-            // Spectrum step cache: predicts some late steps instead of running the model (about 3 of
-            // 10 here, about 29% less sampling time in a CPU test). Draft only until a real run on the
-            // phone shows the video quality holds.
-            WanPreset("draft", "טיוטה", "256×256, 17 פריימים (שנייה), 10 צעדים, מפענח מהיר", 256, 256, 17, 10, 6f, 3f, false,
-                extras = "cache.mode=s:spectrum"),
+            // No step cache (2026-12-21): the Spectrum cache ("cache.mode=s:spectrum", ~3 of 10 steps
+            // predicted, ~29% less sampling on the server) was on here when the S25 Ultra turned out
+            // coloured smears. It is not the proven cause, but a prediction from only 4 warm-up steps is
+            // the first thing to rule out, and with 10 steps or fewer there is little to save. The
+            // phone's self-test ladder can still try it (WanSelfTest.MODES).
+            WanPreset("draft", "טיוטה", "256×256, 17 פריימים (שנייה), 10 צעדים, מפענח מהיר", 256, 256, 17, 10, 6f, 3f, false),
             WanPreset("normal", "רגיל", "416×240, 17 פריימים (שנייה), 20 צעדים, מפענח מלא", 416, 240, 17, 20, 6f, 3f, true),
         ),
+        speed = "בשרת עם 4 ליבות: טיוטה בערך 9 דקות, רגיל בערך 52 דקות. בטלפון עוד לא נמדד.",
     )
 
     val WAN22_5B = ModelSpec(
@@ -151,13 +161,13 @@ object Models {
             RemoteFile("Wan2.2-TI2V-5B-Q4_K_M.gguf", "$HF/QuantStack/Wan2.2-TI2V-5B-GGUF/resolve/main/Wan2.2-TI2V-5B-Q4_K_M.gguf",
                 3_433_116_000, "95b19697b7f98e65b0a543640e9ca7b4dfec32e2a6e3731e8e10708be52655e2"),
             UMT5,
-            RemoteFile("taew2_2.safetensors", "https://github.com/madebyollin/taehv/raw/main/safetensors/taew2_2.safetensors",
-                22_848_048, "b84609b2a133d48434bd9636bfcb44bf05168dc436e2d3cecf26256faa1f5325"),
+            TAEW2_2,
         ),
         presets = listOf(
             WanPreset("normal", "רגיל", "480×832 לאורך, 17 פריימים, 20 צעדים, מפענח מהיר", 480, 832, 17, 20, 6f, 3f, false),
         ),
         fps = 24,
+        speed = "בשרת עם 4 ליבות: בערך 25 דקות. בטלפון עוד לא נמדד.",
     )
 
     /** Latent Divergence's FastWan pack, pinned to one commit so the hashes never move. */
@@ -216,42 +226,90 @@ object Models {
     )
 
     /**
-     * Wan 2.1 T2V 1.3B distilled with rCM: 4 steps (or 2) and no CFG, so one model pass per step
-     * instead of two. The app's draft today runs ~14 passes (10 steps x 2, ~3 skipped by the step
-     * cache) and "normal" 40, so the expected sampling speed-up at the same size is ~3.5x and ~10x.
+     * Wan 2.1 T2V 1.3B distilled with rCM: 2 or 4 steps and no CFG, so one model pass per step instead
+     * of two (Wan 2.1's draft runs 20 passes, "normal" 40).
      *
-     * Source: worstcoder/rcm-Wan, rCM_Wan2.1_T2V_1.3B_480p.pt (2.84 GB, bf16 PyTorch file; the
-     * repo is tagged Apache-2.0 and is the reproduction the NVlabs/rcm code (Apache-2.0) runs).
-     * stable-diffusion.cpp cannot read it as is: tools/rcm/convert_rcm.py turns it into Wan's own
-     * safetensors layout, then `sd-cli -M convert --type q8_0` makes the GGUF (docs/DISTILLED_WAN.md).
-     * The text encoder, VAE and tiny decoder are the ones Wan 2.1 already uses.
+     * Source: worstcoder/rcm-Wan @142d77a3, rCM_Wan2.1_T2V_1.3B_480p.pt (2,838,262,729 bytes, sha256
+     * 3baa20e8...7370a, bf16; Apache-2.0, the checkpoint NVlabs/rcm's README loads). Converted on
+     * 2026-12-25 with tools/rcm/convert_rcm.py (no torch needed; 825 tensors, same names and shapes as
+     * Wan2.1-T2V-1.3B-Q8_0.gguf) and `sd-cli -M convert --type q8_0` at the pinned commit 25168e5.
+     * Text encoder and tiny decoder are Wan 2.1's (hard-linked, not downloaded twice); the conversion is
+     * reproducible (same bytes from a second run).
      *
-     * Not downloadable until the converted file is hosted, its size and SHA-256 are filled in
-     * here, and a real run passed (CLAUDE.md). Then set availability to DOWNLOAD and add it to
-     * [creatable].
+     * Server-verified only (x86, 4 threads, sd-cli and the app's JNI bridge; docs/DISTILLED_WAN.md):
+     * a clear fox running in snow at every preset size. Not run on a phone.
+     *
+     * Not downloadable until the GGUF is uploaded somewhere and [RCM_GGUF_URL] is filled in
+     * (docs/DISTILLED_WAN.md, "Upload"): no address is made up here.
      */
     val WAN21_RCM = ModelSpec(
         id = "wan21_1_3b_rcm", title = "Wan 2.1 1.3B מהיר (rCM)", short = "Wan 2.1 מהיר",
-        subtitle = "Wan 2.1 מזוקק · 4 צעדים בלי CFG · רץ על המעבד הראשי",
-        backend = Backend.CPU, availability = Availability.NEEDS_CONVERSION,
-        status = "גרסה מזוקקת של Wan 2.1: 4 צעדים במקום 20, ומעבר אחד בכל צעד במקום שניים. צפוי להיות מהיר פי 3 עד 10. צריך להמיר את המשקלות ל-GGUF ולבדוק ריצה אמיתית לפני שאפשר להוריד.",
-        license = "Apache-2.0 (משקלות rCM, Wan 2.1, מקודד טקסט, VAE); MIT (המפענח הקטן, stable-diffusion.cpp)",
-        files = emptyList(),
+        subtitle = "Wan 2.1 מזוקק · 2 עד 4 צעדים בלי CFG · רץ על המעבד הראשי",
+        backend = Backend.CPU, availability = if (RCM_GGUF_URL.isEmpty()) Availability.NEEDS_UPLOAD else Availability.DOWNLOAD,
+        status = "גרסה מזוקקת של Wan 2.1, עם 2 עד 4 צעדים במקום 10 עד 20 ומעבר אחד בכל צעד במקום שניים. " +
+            "נבדק על שרת: שועל ברור בשלג בכל הגדלים. על הטלפון עוד לא נמדד. " +
+            if (RCM_GGUF_URL.isEmpty()) "הקובץ המומר מוכן אבל עוד לא הועלה לאתר הורדה, לכן אי אפשר להוריד אותו עדיין." else "",
+        license = "Apache-2.0 (משקלות rCM, Wan 2.1, מקודד טקסט); MIT (המפענח הקטן, stable-diffusion.cpp)",
+        // Every preset uses the tiny decoder, so the full VAE (254 MB) is left out.
+        files = listOf(RemoteFile(RCM_GGUF_NAME, RCM_GGUF_URL, 1_519_451_808, "4e5ab165dd0e0006be92115da8f135d1f3a1d6a7407da1f1656439b97489b5ab")) +
+            WAN21.files.filter { it.name == UMT5.name || it.name.startsWith("taew") },
         presets = listOf(
             WanPreset("fast_draft", "טיוטה מהירה", "256×256, 17 פריימים (שנייה), 2 צעדים, מפענח מהיר", 256, 256, 17, 2, 1f, 3f, false,
                 extras = FewStep.sigmasOption(FewStep.rcmSigmas(2)), method = "lcm"),
-            WanPreset("fast", "מהיר", "416×240, 17 פריימים (שנייה), 4 צעדים, מפענח מלא", 416, 240, 17, 4, 1f, 3f, true,
+            WanPreset("fast", "מהיר", "416×240, 17 פריימים (שנייה), 4 צעדים, מפענח מהיר", 416, 240, 17, 4, 1f, 3f, false,
+                extras = FewStep.sigmasOption(FewStep.rcmSigmas(4)), method = "lcm"),
+            WanPreset("tall", "לאורך", "320×576 לאורך, 17 פריימים (שנייה), 4 צעדים, מפענח מהיר", 320, 576, 17, 4, 1f, 3f, false,
                 extras = FewStep.sigmasOption(FewStep.rcmSigmas(4)), method = "lcm"),
         ),
+        speed = "בשרת עם 4 ליבות: טיוטה מהירה בערך 1.7 דקות, מהיר בערך 4.3 דקות, לאורך בערך 7.5 דקות (Wan 2.1 הרגיל: 9 עד 52). בטלפון עוד לא נמדד.",
     )
 
-    /**
-     * Where the rCM weights come from, for the build session that converts and hosts them.
-     * Size read from the Hugging Face file list on 2026-12-18; no SHA-256 published there.
-     */
-    const val RCM_SOURCE_URL = "$HF/worstcoder/rcm-Wan/resolve/main/rCM_Wan2.1_T2V_1.3B_480p.pt"
+    /** Where the rCM weights come from (worstcoder/rcm-Wan, pinned to the commit that was converted). */
+    const val RCM_SOURCE_URL = "$HF/worstcoder/rcm-Wan/resolve/142d77a331f1516fea772607c1bf25a2785a2505/rCM_Wan2.1_T2V_1.3B_480p.pt"
     /** The name the converted file must have (WanEngine picks the file whose name starts with "Wan"). */
     const val RCM_GGUF_NAME = "Wan2.1-T2V-1.3B-rCM-Q8_0.gguf"
+    /**
+     * Download address of the converted GGUF (size and SHA-256 above). Empty: nobody has uploaded it yet.
+     * After the upload, put the pinned address here ("https://huggingface.co/<repo>/resolve/<commit>/$RCM_GGUF_NAME");
+     * the model then becomes downloadable and appears on the create screen.
+     */
+    const val RCM_GGUF_URL = ""
+
+    /**
+     * FastWan 2.2 TI2V 5B (FastVideo, DMD-distilled Wan 2.2 TI2V 5B, full attention) on the CPU through
+     * stable-diffusion.cpp: 3 steps, no CFG, lcm with sigmas 1, 0.757, 0.522, 0 ([FewStep.FASTWAN_SIGMAS]),
+     * text to video. Same text encoder and tiny decoder as Wan 2.2 (hard-linked).
+     *
+     * Weights: PatiPix/FastWan2.2-TI2V-5B-GGUF @8dd948e8, FastWan2.2-TI2V-5B-Q6_K.gguf (Apache-2.0; made
+     * from FastVideo/FastWan2.2-TI2V-5B-FullAttn-Diffusers @3e187042 with sd-cli -M convert, per its README).
+     * Size and SHA-256 from the Hugging Face API, confirmed by a full download on 2026-12-25. Saved under a
+     * name that starts with "Wan" (WanEngine picks the diffusion file by that prefix).
+     *
+     * Server-verified only (x86, 4 threads, sd-cli and the app's JNI bridge): a clear fox in snow at
+     * 480×832. Not run on a phone. A smaller Q4_K conversion (2.85 GB) also ran fine on the server but is
+     * not hosted anywhere (docs/DISTILLED_WAN.md).
+     */
+    val FASTWAN_CPU = ModelSpec(
+        id = "fastwan22_ti2v_5b_cpu", title = "FastWan 2.2 TI2V 5B (מעבד)", short = "Wan 2.2 מהיר",
+        subtitle = "FastVideo · Wan 2.2 מזוקק · 3 צעדים בלי CFG · רץ על המעבד הראשי",
+        backend = Backend.CPU, availability = Availability.DOWNLOAD,
+        status = "גרסה מזוקקת של Wan 2.2 5B, עם 3 צעדים במקום 20 ומעבר אחד בכל צעד במקום שניים. טקסט לסרטון. " +
+            "נבדק על שרת: שועל ברור בשלג ב-480×832. על הטלפון עוד לא נמדד.",
+        license = "Apache-2.0 (FastWan 2.2 של FastVideo, קובץ ה-GGUF של PatiPix, Wan 2.2, מקודד טקסט); MIT (המפענח הקטן, stable-diffusion.cpp)",
+        files = listOf(
+            RemoteFile(FASTWAN_CPU_GGUF_NAME, "$HF/PatiPix/FastWan2.2-TI2V-5B-GGUF/resolve/8dd948e84ba5342cf3bf1cc0fcb3ce654100a611/FastWan2.2-TI2V-5B-Q6_K.gguf",
+                4_141_808_800, "219b7707993aab360e4b187e2a652a67831bab396f4c6e053a0dfaf40cce172f"),
+            UMT5,
+            TAEW2_2,
+        ),
+        presets = listOf(
+            WanPreset("normal", "רגיל", "480×832 לאורך, 13 פריימים (חצי שנייה), 3 צעדים, מפענח מהיר", 480, 832, 13, 3, 1f, 3f, false,
+                extras = FewStep.sigmasOption(FewStep.FASTWAN_SIGMAS), method = "lcm"),
+        ),
+        fps = 24,
+        speed = "בשרת עם 4 ליבות: בערך 2.5 דקות (Wan 2.2 הרגיל: בערך 25). בטלפון עוד לא נמדד.",
+    )
+    const val FASTWAN_CPU_GGUF_NAME = "Wan2.2-TI2V-5B-FastWan-Q6_K.gguf"
 
     val MOBILEWAN = ModelSpec(
         id = "mobilewan", title = "MobileWan",
@@ -261,8 +319,10 @@ object Models {
         license = "BSD-3-Clause-Clear (קוד); כרטיס המודל: מחקר בלבד",
     )
 
-    val all = listOf(WAN21, WAN22_5B, WAN21_RCM, NEODRAGON, FASTWAN) + NewModels.all /* LTX, image edit */ + MOBILEWAN
-    /** Models the create screen offers. */
-    val creatable get() = listOf(WAN21, WAN22_5B, NEODRAGON, FASTWAN) + NewModels.creatable /* LTX, image edit: only once downloadable */
+    val all = listOf(WAN21, WAN22_5B, WAN21_RCM, FASTWAN_CPU, NEODRAGON, FASTWAN) + NewModels.all /* LTX, image edit */ + MOBILEWAN
+    /** Models the create screen offers: the downloadable ones (a model waiting for an upload or still in
+     *  preparation is left out; LTX and image edit only once downloadable). */
+    val creatable get() = listOf(WAN21, WAN22_5B, WAN21_RCM, FASTWAN_CPU, NEODRAGON, FASTWAN).filter { it.availability == Availability.DOWNLOAD } +
+        NewModels.creatable
     fun byId(id: String) = all.firstOrNull { it.id == id }
 }

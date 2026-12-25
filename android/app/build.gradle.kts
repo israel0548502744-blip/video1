@@ -56,6 +56,10 @@ android {
         buildConfig = true
     }
 
+    // QAIRT 2.49's QNN runtime for Neodragon (assets/qnn_runtime/<version>/), fetched by
+    // native/fetch_qnn_runtime.py into the git-ignored third_party folder; absent in local builds.
+    sourceSets.getByName("main").assets.srcDir("src/main/cpp/third_party/qnn_runtime_assets")
+
     // Model graphs are memory-mapped/opened by path; never compress them.
     androidResources { noCompress += listOf("onnx", "bin", "f32") }
     packaging {
@@ -99,6 +103,12 @@ val fetchQnnHeaders by tasks.registering(Exec::class) {
     commandLine("python3", rootProject.file("../native/fetch_qnn_headers.py").absolutePath)
     isIgnoreExitValue = true
 }
+// Fetches QAIRT 2.49's QNN runtime (4 files) for Neodragon. Optional like the headers: never fails the build.
+val fetchQnnRuntime by tasks.registering(Exec::class) {
+    commandLine("python3", rootProject.file("../native/fetch_qnn_runtime.py").absolutePath)
+    isIgnoreExitValue = true
+}
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("Assets") }.configureEach { dependsOn(fetchQnnRuntime) }
 tasks.matching { it.name.startsWith("configureCMake") || it.name.startsWith("buildCMake") }.configureEach { dependsOn(fetchSdcpp, fetchQnnHeaders) }
 
 dependencies {

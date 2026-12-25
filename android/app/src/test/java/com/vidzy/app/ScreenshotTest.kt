@@ -72,7 +72,20 @@ class ScreenshotTest {
         L.e("npu", "QNN graph execute failed (error 6031)", run = "r1215-2210")
     }
 
-    @Before fun setUp() { seed(); Jobs.active = null; Jobs.message = null; Jobs.pending = null; Nav.openRun = null }
+    @Before fun setUp() {
+        seed(); Jobs.active = null; Jobs.message = null; Jobs.pending = null; Jobs.expectMs = null; Nav.openRun = null
+        com.vidzy.app.ui.CreateDraft.pending = null
+    }
+
+    /** Past Wan 2.1 draft runs, so the create button can say how long one takes. */
+    private fun wanHistory() {
+        val t = 1765900000000L
+        for ((i, ms) in listOf(412_000L, 455_000L, 398_000L).withIndex())
+            Runs.file().appendText(RunRec("r1216-10%02d".format(i), t + i * 600_000L, "generate", "wan21_1_3b",
+                mapOf("prompt" to "len=20 hash=0000", "seed" to 42, "preset" to "draft", "mode" to "text"),
+                Status.OK, ms, null, null, emptyList(), 2900, 1, 2, 80, 75, false).json() + "\n")
+        Runs.tick.intValue++
+    }
 
     private fun checkpoint() = com.vidzy.app.engine.Checkpoint("r1215-2300", "a red fox", 7, "DRAFT", 4, 7,
         FloatArray(2048) { it * 0.5f }, FloatArray(16), FloatArray(4) { 1f },
@@ -100,11 +113,26 @@ class ScreenshotTest {
     }
 
     @Test fun create() { Nav.tab = Tab.CREATE; shot("01-create") }
+    @Config(sdk = [34], qualifiers = "w360dp-h1900dp-xxhdpi") @Test fun createEstimate() { wanHistory(); Nav.tab = Tab.CREATE; shot("01d-create-estimate") }
+    /** "וריאציה" in the gallery: the create screen filled in, nothing started. */
+    @Config(sdk = [34], qualifiers = "w360dp-h1900dp-xxhdpi") @Test fun createFromGallery() {
+        com.vidzy.app.ui.CreateDraft.pending = com.vidzy.app.ui.Recipe("a lighthouse on a cliff at sunset", 318_204, "wan21_1_3b", "normal", false, false)
+        Nav.tab = Tab.CREATE; shot("01e-create-from-gallery")
+    }
+    @Test fun tools() { Nav.tab = Tab.TOOLS; shot("08-tools") }
     @Test fun createLight() { Nav.tab = Tab.CREATE; shot("01b-create-light", dark = false) }
     @Test fun generating() {
         Nav.tab = Tab.CREATE
         Jobs.active = JobState(JobKind.GENERATE, "mmdit", 0.56f, "יחידה 3 מתוך 6", startedAt = System.currentTimeMillis() - 14_000)
         shot("02-generating")
+    }
+    /** A Wan run paused for heat, with an estimate from past runs. */
+    @Config(sdk = [34], qualifiers = "w360dp-h1900dp-xxhdpi") @Test fun generatingCooling() {
+        Nav.tab = Tab.CREATE
+        Jobs.expectMs = 420_000
+        Jobs.active = JobState(JobKind.GENERATE, "sample", 0.4f, "עוצר לקירור: הסוללה ב-42.4 מעלות",
+            startedAt = System.currentTimeMillis() - 150_000, model = "wan21_1_3b")
+        shot("02d-generating-cooling")
     }
     @Test fun generatingImage() {
         Nav.tab = Tab.CREATE
@@ -121,13 +149,13 @@ class ScreenshotTest {
             }
         }
     }
-    @Test fun videos() {
+    @Config(sdk = [34], qualifiers = "w360dp-h1900dp-xxhdpi") @Test fun videos() {
         val dir = com.vidzy.app.engine.VideoLibrary.dir(ctx).apply { deleteRecursively(); mkdirs() }
-        fun v(id: String, prompt: String?, model: String, bench: Boolean = false) {
+        fun v(id: String, prompt: String?, model: String, bench: Boolean = false, seed: Long? = null, setting: String? = null, ms: Long? = null) {
             val f = java.io.File(dir, "$id.mp4").apply { writeBytes(ByteArray(1_400_000)) }
-            if (prompt != null) com.vidzy.app.engine.VideoLibrary.writeMeta(f, prompt, model, bench)
+            if (prompt != null) com.vidzy.app.engine.VideoLibrary.writeMeta(f, prompt, model, bench, seed, setting, "text", ms)
         }
-        v("r1218-0910", "חתול כתום ישן על אדן חלון בשמש של בוקר, מצלמה מתקרבת לאט", "wan21_1_3b")
+        v("r1218-0910", "חתול כתום ישן על אדן חלון בשמש של בוקר, מצלמה מתקרבת לאט", "wan21_1_3b", seed = 318_204, setting = "draft", ms = 431_000)
         v("r1217-2200", "a red fox running through fresh snow at golden hour", "wan21_1_3b", bench = true)
         v("r1216-1500", null, "neodragon")
         com.vidzy.app.post.PostMeta.write(java.io.File(dir, "r1218-1200.mp4").apply { writeBytes(ByteArray(3_400_000)) },
@@ -146,6 +174,8 @@ class ScreenshotTest {
         Nav.tab = Tab.VIDEOS; shot("07b-videos-empty")
     }
     @Test fun models() { Nav.tab = Tab.MODELS; shot("03-models") }
+    /** The whole list, with the distilled CPU models (FastWan downloadable, rCM waiting for its upload). */
+    @Config(sdk = [34], qualifiers = "w360dp-h3400dp-mdpi") @Test fun modelsAll() { Nav.tab = Tab.MODELS; shot("03d-models-all") }
     @Test fun modelsMessage() {
         Nav.tab = Tab.MODELS; Jobs.message = Jobs.stoppedMessage(JobKind.DOWNLOAD, "בוטל בלחיצה על ביטול"); shot("03c-models-message")
     }
@@ -174,5 +204,10 @@ class ScreenshotTest {
     }
     @Test fun bench() { Nav.tab = Tab.BENCH; shot("04-bench") }
     @Test fun reports() { Nav.tab = Tab.REPORTS; shot("05-reports") }
+    @Test fun reportsSettingsTestMode() {
+        // The Wan diagnostic section (save the latent, engine mode) shows only in test mode.
+        Prefs.saveDebug(true)
+        try { shot("05b-reports-settings-test-mode") { com.vidzy.app.ui.SettingsPane() } } finally { Prefs.saveDebug(false) }
+    }
     @Test fun runDetail() { Nav.tab = Tab.REPORTS; Nav.openRun = "r1215-2210"; shot("06-run-detail") }
 }

@@ -30,8 +30,11 @@ object Npu {
         "enable_htp_fp16_precision" to "1",
     )
 
-    fun options(): OrtSession.SessionOptions = OrtSession.SessionOptions().apply {
-        addQnn(qnnOptions)
+    fun options(): OrtSession.SessionOptions {
+        // ORT opens "libQnnHtp.so" by bare name: once Neodragon's 2.49 runtime is loaded in this
+        // process, that name resolves to it, and FastWan's 2.51 binaries would not load.
+        QnnRuntime.beforeOrtQnn()
+        return OrtSession.SessionOptions().apply { addQnn(qnnOptions) }
     }
 }
 
@@ -181,6 +184,13 @@ interface NpuGraphs : AutoCloseable {
     var cycle: List<String>
     /** Closes every kept graph that is not running right now (Android asked for memory). Returns how many. */
     fun trim(why: String): Int
+    /** Loads [names] and keeps them until [unpin] (never evicted). False: not pinned, the cache
+     *  goes on with its usual keep/close rules. Only the raw QNN runner pins. */
+    fun pin(names: List<String>, run: Run?): Boolean = false
+    fun unpin(why: String) {}
+    /** Loads [name] ahead of a run if it fits without closing anything: ms, 0 if already open,
+     *  null if skipped. Only the raw QNN runner prewarms. */
+    fun preload(name: String): Long? = null
 }
 
 /**

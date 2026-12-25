@@ -89,21 +89,46 @@ class WorkService : Service() {
                 JobKind.LONG -> if (ok) "הסרטון הארוך מוכן" else "הסרטון הארוך נעצר באמצע"  // long video
                 else -> if (ok) "המודל מוכן" else "ההורדה לא הסתיימה"
             }
+            val image = ok && kind == JobKind.GENERATE && Jobs.lastImage != null && Jobs.lastVideo == null
             val text = if (kind == JobKind.LONG && !ok) (long()?.note ?: "מה שכבר מוכן נשמר.") + " נגיעה פותחת את האפליקציה."
-                else if (ok && (kind == JobKind.GENERATE || kind == JobKind.LONG)) "נגיעה פותחת את האפליקציה, והסרטון מחכה שם."
+                else if (ok && (kind == JobKind.GENERATE || kind == JobKind.LONG)) "נגיעה פותחת את האפליקציה, ו${if (image) "התמונה מחכה" else "הסרטון מחכה"} שם."
                 else Jobs.message ?: "הפרטים במסך דוחות."
             val nm = ctx.getSystemService(NotificationManager::class.java)
+            if (!nm.areNotificationsEnabled()) { L.i("service", "job ended; notifications are off, nothing shown"); return }
             nm.createNotificationChannel(NotificationChannel(DONE_CHANNEL, "סיום משימה", NotificationManager.IMPORTANCE_DEFAULT))
-            val open = PendingIntent.getActivity(ctx, 1, Intent(ctx, MainActivity::class.java),
+            // Opens the screen where the new result is shown.
+            val open = PendingIntent.getActivity(ctx, 1, Intent(ctx, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_TAB, when (kind) {
+                    JobKind.GENERATE -> Tab.CREATE; JobKind.LONG -> Tab.LONG; JobKind.EDIT -> Tab.VIDEOS; else -> Tab.MODELS
+                }.name),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            nm.notify(DONE_ID, Notification.Builder(ctx, DONE_CHANNEL)
+            val thumb = if (ok && kind == JobKind.GENERATE) runCatching { resultThumb() }
+                .onFailure { L.w("service", "no thumbnail for the done notification: ${it.message}") }.getOrNull() else null
+            val b = Notification.Builder(ctx, DONE_CHANNEL)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle(title).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
-                .setAutoCancel(true).setContentIntent(open).build())
+                .setContentTitle(if (image) "התמונה מוכנה" else title).setContentText(text)
+                .setAutoCancel(true).setContentIntent(open)
+            if (thumb != null) b.setLargeIcon(thumb).setStyle(Notification.BigPictureStyle().bigPicture(thumb)
+                .bigLargeIcon(null as android.graphics.drawable.Icon?).setSummaryText(text))
+            else b.setStyle(Notification.BigTextStyle().bigText(text))
+            nm.notify(DONE_ID, b.build())
         }
 
         /** The long video this job worked on: the page it was started from. */
         private fun long() = com.vidzy.app.longvideo.LongVideo.run { byId(lastMade) }
+        /** The new image, or the video's first frame, at most 720 px on its longer side. */
+        private fun resultThumb(): android.graphics.Bitmap? {
+            val bmp = Jobs.lastImage?.takeIf { Jobs.lastVideo == null }?.bitmap
+                ?: Jobs.lastVideo?.video?.let { f ->
+                    android.media.MediaMetadataRetriever().use { r -> r.setDataSource(f.path); r.getFrameAtTime(0) }
+                } ?: return null
+            val k = 720f / maxOf(bmp.width, bmp.height)
+            return if (k >= 1f) bmp else android.graphics.Bitmap.createScaledBitmap(bmp,
+                maxOf(1, (bmp.width * k).toInt()), maxOf(1, (bmp.height * k).toInt()), true)
+        }
+
+        /** Notification text while a generation runs: the heat pause in plain words, else the step. */
+        internal fun progressText(s: JobState): String = if (s.cooling) com.vidzy.app.ui.COOLING_TEXT else s.detail.ifBlank { s.step }
 
         /** The app is open again: the "done" notification has nothing more to say. */
         fun clearDone(ctx: Context) { runCatching { ctx.getSystemService(NotificationManager::class.java).cancel(DONE_ID) } }
@@ -161,14 +186,30 @@ class WorkService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val pct = (s.fraction * 100).toInt().coerceIn(0, 100)
+        val cancel = PendingIntent.getBroadcast(this, 2, Intent(this, CancelReceiver::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val left = if (s.kind == JobKind.GENERATE)
+            com.vidzy.app.ui.TimeEstimate.remainingMs(System.currentTimeMillis() - s.startedAt, s.fraction, Jobs.expectMs) else null
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle(com.vidzy.app.lab.Lab.notificationTitle() ?: s.kind.he + if (s.count > 1) " (${s.index + 1}/${s.count})" else "")
-            .setContentText(if (com.vidzy.app.engine.LivePreview.noise) "נראה שיוצא רעש. אפשר לעצור מתוך האפליקציה" else s.detail.ifBlank { s.step })
+            .setContentTitle(com.vidzy.app.lab.Lab.notificationTitle()
+                ?: (s.kind.he + (if (s.count > 1) " (${s.index + 1}/${s.count})" else "") + " · $pct%"))
+            .setContentText(if (com.vidzy.app.engine.LivePreview.noise) "נראה שיוצא רעש. אפשר לעצור מתוך האפליקציה" else progressText(s))
+            .apply { if (left != null && left >= 5_000) setSubText("נשארו בערך " + com.vidzy.app.ui.TimeEstimate.he(left)) }
             .setProgress(100, pct, false)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(open)
+            .addAction(Notification.Action.Builder(
+                android.graphics.drawable.Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel), "ביטול", cancel).build())
             .build()
+    }
+}
+
+/** The notification's "ביטול" button: stops the running job like the button in the app. */
+class CancelReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        L.i("service", "cancel from the notification")
+        Jobs.cancel("בוטל מההתראה")
     }
 }

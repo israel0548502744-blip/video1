@@ -53,6 +53,9 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
     /** How the engine runs on this phone (see [WanSelfTest.MODES]); set from the self-test. */
     @Volatile var mode: WanSelfTest.Mode = WanSelfTest.MODES[0]
 
+    /** Worker threads a run of [p] uses in the current [mode]. */
+    fun threadsFor(p: WanPreset) = threadsFor(Runtime.getRuntime().availableProcessors(), if (mode.threads > 0) mode.threads else p.threads)
+
     private fun file(name: String) = File(dir, name).absolutePath
 
     private fun context(fullVae: Boolean, threads: Int, gpu: String?): Long {
@@ -100,8 +103,13 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
         return context(fullVae, threads, null) to null
     }
 
-    fun generate(req: WanRequest, run: Run, out: File, checkCancel: () -> Unit, onProgress: (Neodragon.Progress) -> Unit): GenResult {
-        val frames = frames(req, run, checkCancel, onProgress)
+    /**
+     * [latentOut]: when set (hidden diagnostic option, see [Latents]), the final latent is also written there
+     * as a NumPy file, so it can be decoded on a server with the same decoder (convert/decode_latent.py).
+     */
+    fun generate(req: WanRequest, run: Run, out: File, checkCancel: () -> Unit, latentOut: File? = null,
+                 onProgress: (Neodragon.Progress) -> Unit): GenResult {
+        val frames = frames(req, run, checkCancel, onProgress, latentOut)
         return encode(req.preset, frames, run, out, onProgress)
     }
 
@@ -115,12 +123,15 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
         return run.stage("בדיקת תקינות: השוואה") { WanSelfTest.compare(ref, frames.toList(), WanSelfTest.PRESET.width, WanSelfTest.PRESET.height) }
     }
 
-    private fun frames(req: WanRequest, run: Run, checkCancel: () -> Unit, onProgress: (Neodragon.Progress) -> Unit): Array<ByteArray> {
+    private fun frames(req: WanRequest, run: Run, checkCancel: () -> Unit, onProgress: (Neodragon.Progress) -> Unit,
+                       latentOut: File? = null): Array<ByteArray> {
         val p = req.preset
-        val threads = threadsFor(Runtime.getRuntime().availableProcessors(), if (mode.threads > 0) mode.threads else p.threads)
+        val threads = threadsFor(p)
+        val extras = WanSelfTest.generationExtras(p.extras, mode)
         var (h, gpu) = run.stage("הכנת המנוע") { contextFor(p.fullVae, threads, run) }
         L.i("wan", "generate ${p.width}x${p.height}, ${p.frames} frames, ${p.steps} steps, ${p.method}, cfg ${p.cfg}, seed ${req.seed}, " +
-            "$threads threads, extras '${p.extras}', ${gpu?.let { "GPU $it" } ?: "CPU"}", run.id)
+            "$threads threads, extras '$extras', mode ${mode.id}, ${gpu?.let { "GPU $it" } ?: "CPU"}" +
+            (latentOut?.let { ", saving the latent" } ?: ""), run.id)
 
         var step = "load"
         var stepStart = System.currentTimeMillis()
@@ -168,10 +179,11 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
             }
         }
         val t0 = System.currentTimeMillis()
+        latentOut?.parentFile?.mkdirs()
         fun native(): Array<ByteArray>? {
             LivePreview.attach(h, p, run.id)  // live preview
             return SdNative.generate(h, req.prompt, NEGATIVE, p.width, p.height, p.frames, p.steps, p.cfg, p.flowShift,
-                req.seed, p.method, p.extras, listener)
+                req.seed, p.method, extras, latentOut?.absolutePath, listener)
         }
         var result = if (gpu != null) Gpu.guarded("generate on $gpu") { native() } else native()
         if (result == null && gpu != null && stopError == null) {
@@ -196,6 +208,10 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
         val frames = result
         closeStep(true)
         L.i("wan", "native generation ${System.currentTimeMillis() - t0} ms, ${frames.size} frames", run.id)
+        latentOut?.let { f ->
+            if (f.isFile) L.i("wan", "latent saved: ${f.name}, ${f.length() shr 10} KB", run.id)
+            else L.w("wan", "latent was not saved: ${SdNative.lastError()}", run.id)
+        }
         // The encoder reads width·height·3 bytes per frame; a short frame would crash the app.
         val need = p.width * p.height * 3
         if (frames.isEmpty()) throw IllegalStateException("Wan סיים בלי להחזיר אף פריים")

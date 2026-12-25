@@ -9,6 +9,8 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay
+import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
@@ -86,6 +88,7 @@ fun VideosScreen() {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun VideoCard(v: VideoLibrary.Item, onDelete: () -> Unit) {
     val ctx = LocalContext.current
@@ -105,13 +108,28 @@ private fun VideoCard(v: VideoLibrary.Item, onDelete: () -> Unit) {
                 Text(Fmt.date(v.created) + (edit?.let { " · $it" } ?: ""), color = C.Sub, fontSize = 12.sp, maxLines = 2)
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        // What it was made with: enough to make it again (the "שוב" button below).
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             if (v.isImage) Chip(if (VideoLibrary.isGif(v.file)) "GIF" else "תמונה")
             edit?.let { Chip("ערוך") }  // post-export
             v.model?.let { Chip(modelName(it)) }
+            settingLabel(v.model, v.setting)?.let { Chip(it) }
+            if (v.mode == "image") Chip("מתמונה")
             duration?.let { Chip(Fmt.ltr("%.1f".format(it / 1000.0)) + " שנ׳") }
+            v.seed?.let { Chip(Fmt.ltr("seed $it")) }
+            v.totalMs?.let { Chip("נוצר ב-" + Fmt.ms(it)) }
             Chip(Fmt.bytes(v.bytes))
             if (v.bench) Chip("מדידה")
+        }
+        val again = remember(v) { recipeOf(v, null) }
+        val canVary = v.prompt != null && v.model != null
+        if (again != null || canVary) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SoftButton("שוב", Modifier.weight(1f), icon = Icons.Rounded.Replay, enabled = again != null) {
+                again?.let { CreateDraft.open(it) }
+            }
+            SoftButton("וריאציה", Modifier.weight(1f), icon = Icons.Rounded.Shuffle) {
+                recipeOf(v, (0..999_999).random().toLong())?.let { CreateDraft.open(it) }
+            }
         }
         RowDivider()
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {

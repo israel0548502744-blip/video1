@@ -27,6 +27,13 @@ object FewStep {
         return trig.map { a -> (sin(a) / (cos(a) + sin(a))).toFloat() }
     }
 
+    /**
+     * FastWan 2.2 TI2V 5B (FastVideo, DMD-distilled): 3 steps at its trained timesteps 1000, 757, 522.
+     * stable-diffusion.cpp's documented preset (docs/models/wan.md at the pinned commit): lcm, cfg 1,
+     * sigmas 1, 0.757, 0.522, 0.
+     */
+    val FASTWAN_SIGMAS = listOf(1f, 0.757f, 0.522f, 0f)
+
     /** The engine option that sets explicit sigmas (parsed by the native "F" type). */
     fun sigmasOption(sigmas: List<Float>): String {
         require(sigmas.size >= 2 && sigmas.last() == 0f) { "sigmas must end in 0" }

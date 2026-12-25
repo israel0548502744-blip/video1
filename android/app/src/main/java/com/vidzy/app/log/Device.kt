@@ -115,6 +115,8 @@ object Device {
             "app" to "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
             "onnxruntime" to ortVersion(),
             "qnn" to BuildConfig.QNN_VERSION,
+            // The runtime the Neodragon runner really opened in this process (QnnRuntime), with its own build id.
+            "qnn_neodragon" to (com.vidzy.app.engine.QnnRuntime.active?.let { v -> "$v ${com.vidzy.app.engine.QnnRuntime.buildId}".trim() } ?: "not started"),
             "abi" to Build.SUPPORTED_ABIS.joinToString(),
         )
     }

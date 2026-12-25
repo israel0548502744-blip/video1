@@ -37,8 +37,30 @@ static JNIEnv* env_for_thread() {
     return env;
 }
 
+// Saving the latent (hidden diagnostic option): the engine does not return the latent from
+// sd_generate_video, but the DGL program it runs does. A first call only captures that exact
+// program (logged at debug level just before it runs) and is cancelled at once; the program is
+// then run on the context's own DGL context, which returns both the frames and the latent.
+static std::atomic<bool> g_capturing{false};
+static sd_ctx_t* g_capture_ctx = nullptr;
+static std::mutex g_capture_mu;
+static std::string g_captured;
+static const char kProgramLine[] = "Executing DGL program:";
+
 static void log_cb(enum sd_log_level_t level, const char* text, void*) {
     if (!text) return;
+    if (strncmp(text, kProgramLine, sizeof(kProgramLine) - 1) == 0) {
+        // The program holds the prompt: it never goes to logcat or the app log.
+        if (g_capturing.load()) {
+            std::string src(text + sizeof(kProgramLine) - 1);
+            if (!src.empty() && src[0] == '\n') src.erase(0, 1);
+            size_t origin = src.rfind(" --- ");  // the logger appends " --- file.cpp:line"
+            if (origin != std::string::npos) src.erase(origin);
+            { std::lock_guard<std::mutex> lock(g_capture_mu); g_captured = src; }
+            sd_cancel_generation(g_capture_ctx, SD_CANCEL_ALL);
+        }
+        return;
+    }
     int prio = level >= SD_LOG_ERROR ? ANDROID_LOG_ERROR : level == SD_LOG_WARN ? ANDROID_LOG_WARN
              : level == SD_LOG_INFO ? ANDROID_LOG_INFO : ANDROID_LOG_DEBUG;
     __android_log_write(prio, TAG, text);
@@ -238,7 +260,86 @@ Java_com_vidzy_app_engine_SdNative_free(JNIEnv* env, jclass, jlong ptr) {
 extern "C" JNIEXPORT void JNICALL
 Java_com_vidzy_app_engine_SdNative_cancel(JNIEnv*, jclass, jlong ptr) {
     auto* h = reinterpret_cast<Handle*>(ptr);
-    if (h && h->ctx) sd_cancel_generation(h->ctx, SD_CANCEL_ALL);
+    if (h && h->ctx) {
+        sd_cancel_generation(h->ctx, SD_CANCEL_ALL);
+        sd_dgl_ctx_cancel(sd_ctx_get_dgl_ctx(h->ctx));  // a run that saves the latent runs there
+    }
+}
+
+// One RGB array per frame from packed U8 frames with c channels, or nullptr (OutOfMemoryError pending).
+static jbyteArray rgb_frame(JNIEnv* env, const uint8_t* src, int64_t c, int64_t w, int64_t hh) {
+    jbyteArray arr = env->NewByteArray((jsize) (w * hh * 3));
+    if (!arr) return nullptr;
+    if (c == 3) env->SetByteArrayRegion(arr, 0, (jsize) (w * hh * 3), reinterpret_cast<const jbyte*>(src));
+    else {
+        jbyte* dst = env->GetByteArrayElements(arr, nullptr);
+        for (int64_t p = 0; p < w * hh; ++p)
+            for (int k = 0; k < 3; ++k) dst[p * 3 + k] = (jbyte) src[p * c + (k < c ? k : 0)];
+        env->ReleaseByteArrayElements(arr, dst, 0);
+    }
+    return arr;
+}
+
+// Runs the generation with its latent saved to latent_path. Returns the frames, or nullptr with
+// *fallback set when the normal path should be used instead (reason in t_error), or nullptr
+// without it when the run failed or was cancelled.
+static jobjectArray generate_with_latent(JNIEnv* env, Handle* h, const sd_vid_gen_opt_t* o,
+                                         const std::string& latent_path, bool* fallback) {
+    *fallback = false;
+    // 1. Capture the program. The log callback runs on the engine's thread while capturing, so the
+    //    program arrives (and the cancel happens) before any model loads.
+    { std::lock_guard<std::mutex> lock(g_capture_mu); g_captured.clear(); }
+    g_capture_ctx = h->ctx;
+    sd_set_log_callback(log_cb, nullptr, false);
+    g_capturing = true;
+    sd_result_t* probe = nullptr;
+    sd_status_t ps = sd_generate_video(h->ctx, o, &probe);
+    g_capturing = false;
+    sd_set_log_callback(log_cb, nullptr, true);
+    if (probe) sd_result_free(probe);
+    sd_cancel_generation(h->ctx, SD_CANCEL_RESET);
+    std::string src;
+    { std::lock_guard<std::mutex> lock(g_capture_mu); src.swap(g_captured); }
+    if (src.empty()) {
+        t_error = "latent: the engine's program was not captured (status " + std::to_string((int) ps) + ")";
+        *fallback = true;
+        return nullptr;
+    }
+    // 2. Run it on the context's DGL context: same models, settings and progress callback.
+    sd_dgl_ctx_t* dctx = sd_ctx_get_dgl_ctx(h->ctx);
+    sd_dgl_result_t* res = nullptr;
+    sd_status_t s = sd_dgl_run(dctx, src.c_str(), nullptr, 0, &res);
+    if (s != SD_STATUS_OK || !res) {
+        if (s == SD_STATUS_CANCELLED) { set_error("cancelled", s); return nullptr; }
+        set_error("latent: sd_dgl_run", s);
+        *fallback = true;
+        return nullptr;
+    }
+    const sd_tensor_t* latent = sd_dgl_result_tensor(res, "latent");
+    const sd_tensor_t* frames = sd_dgl_result_tensor(res, "video.frames");
+    std::string note;
+    if (!latent) note = "latent: the program returned no latent";
+    else if (!sd_tensor_save(latent, latent_path.c_str())) note = "latent: saving failed";
+    jobjectArray out = nullptr;
+    if (!frames || sd_tensor_rank(frames) != 4 || sd_tensor_type(frames) != SD_TENSOR_U8) {
+        sd_dgl_result_free(res);
+        t_error = "latent: the program returned no frames";
+        *fallback = true;
+        return nullptr;
+    }
+    int64_t c = sd_tensor_dim(frames, 0), w = sd_tensor_dim(frames, 1), hh = sd_tensor_dim(frames, 2), n = sd_tensor_dim(frames, 3);
+    const auto* data = static_cast<const uint8_t*>(sd_tensor_data(frames));
+    jclass bytesCls = env->FindClass("[B");
+    out = env->NewObjectArray((jsize) n, bytesCls, nullptr);
+    for (int64_t i = 0; out && i < n; ++i) {
+        jbyteArray arr = rgb_frame(env, data + i * c * w * hh, c, w, hh);
+        if (!arr) { out = nullptr; break; }
+        env->SetObjectArrayElement(out, (jsize) i, arr);
+        env->DeleteLocalRef(arr);
+    }
+    sd_dgl_result_free(res);
+    t_error = note;  // empty when the latent was saved
+    return out;
 }
 
 // ---- live preview (agents/live-preview) ---------------------------------------------------------
@@ -334,12 +435,12 @@ extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_vidzy_app_engine_SdNative_generate(JNIEnv* env, jclass, jlong ptr, jstring jprompt, jstring jneg,
                                             jint width, jint height, jint frames, jint steps, jfloat cfg,
                                             jfloat flowShift, jlong seed, jstring jmethod, jstring jextras,
-                                            jobject listener) {
+                                            jstring jlatent, jobject listener) {
     t_error.clear();
     auto* h = reinterpret_cast<Handle*>(ptr);
     if (!h || !h->ctx) { t_error = "no context"; return nullptr; }
     std::string prompt = str(env, jprompt), neg = str(env, jneg), method = str(env, jmethod);
-    std::string extras = str(env, jextras);
+    std::string extras = str(env, jextras), latent_path = str(env, jlatent);
 
     ProgressSink sink{nullptr, nullptr, h};
     if (listener) {
@@ -375,13 +476,24 @@ Java_com_vidzy_app_engine_SdNative_generate(JNIEnv* env, jclass, jlong ptr, jstr
     } else t_error = "out of memory creating options";
 
     sd_result_t* result = nullptr;
-    if (st == SD_STATUS_OK) {
+    jobjectArray via_latent = nullptr;
+    bool use_normal = true;
+    std::string latent_note;
+    if (st == SD_STATUS_OK && !latent_path.empty()) {
+        bool fallback = false;
+        via_latent = generate_with_latent(env, h, o, latent_path, &fallback);
+        latent_note = t_error;
+        use_normal = fallback;
+        if (!fallback && !via_latent) st = SD_STATUS_GENERATION_FAILED;  // t_error says why (or "cancelled")
+    }
+    if (st == SD_STATUS_OK && use_normal) {
         sd_status_t s = sd_generate_video(h->ctx, o, &result);
         if (s != SD_STATUS_OK) { set_error(s == SD_STATUS_CANCELLED ? "cancelled" : "sd_generate_video", s); result = nullptr; }
     }
     sd_opt_free(o);
     if (listener || preview) sd_ctx_set_progress_callback(h->ctx, nullptr, nullptr, nullptr);
     if (listener) env->DeleteGlobalRef(sink.listener);
+    if (via_latent) return via_latent;
     if (!result) return nullptr;
 
     size_t n = sd_result_get_image_count(result);
@@ -391,19 +503,12 @@ Java_com_vidzy_app_engine_SdNative_generate(JNIEnv* env, jclass, jlong ptr, jstr
         const sd_tensor_t* img = sd_result_get_image(result, i);
         if (!img || sd_tensor_rank(img) < 3) { t_error = "frame " + std::to_string(i) + " has no image"; out = nullptr; break; }
         int64_t c = sd_tensor_dim(img, 0), w = sd_tensor_dim(img, 1), hh = sd_tensor_dim(img, 2);
-        const auto* src = static_cast<const uint8_t*>(sd_tensor_data(img));
-        jbyteArray arr = env->NewByteArray((jsize) (w * hh * 3));
+        jbyteArray arr = rgb_frame(env, static_cast<const uint8_t*>(sd_tensor_data(img)), c, w, hh);
         if (!arr) { out = nullptr; break; }  // OutOfMemoryError is pending in Java
-        if (c == 3) env->SetByteArrayRegion(arr, 0, (jsize) (w * hh * 3), reinterpret_cast<const jbyte*>(src));
-        else {
-            jbyte* dst = env->GetByteArrayElements(arr, nullptr);
-            for (int64_t p = 0; p < w * hh; ++p)
-                for (int k = 0; k < 3; ++k) dst[p * 3 + k] = (jbyte) src[p * c + (k < c ? k : 0)];
-            env->ReleaseByteArrayElements(arr, dst, 0);
-        }
         env->SetObjectArrayElement(out, (jsize) i, arr);
         env->DeleteLocalRef(arr);
     }
     sd_result_free(result);
+    if (out && !latent_note.empty()) t_error = latent_note;  // why the latent was not saved
     return out;
 }

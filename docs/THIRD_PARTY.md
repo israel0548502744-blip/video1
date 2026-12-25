@@ -175,3 +175,12 @@ whose page says only "license: other": check it before any public release.
 
 https://huggingface.co/latentdivergence/instruct-pix2pix-npu-8elite, listed as CreativeML OpenRAIL-M (use restrictions passed
 on as above); its card says the upstream InstructPix2Pix weights are MIT.
+
+## Distilled Wan models on the CPU (downloaded by the app, not in the APK)
+
+- rCM Wan 2.1 T2V 1.3B: weights from https://huggingface.co/worstcoder/rcm-Wan (Apache-2.0 per the
+  model card; unofficial reproduction of NVlabs/rcm, Apache-2.0), converted to GGUF here
+  (`tools/rcm/convert_rcm.py`, own code). Not hosted yet. Evidence: docs/legal-evidence/rcm-wan21-1.3b.md.
+- FastWan 2.2 TI2V 5B: FastVideo's weights (Apache-2.0) as the Q6_K GGUF of
+  https://huggingface.co/PatiPix/FastWan2.2-TI2V-5B-GGUF (Apache-2.0). Evidence:
+  docs/legal-evidence/fastwan22-ti2v-5b-cpu.md.

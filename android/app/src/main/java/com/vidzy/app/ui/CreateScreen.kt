@@ -18,6 +18,8 @@ import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Share
@@ -56,6 +58,38 @@ import com.vidzy.app.engine.EditMath
 import com.vidzy.app.engine.NewModels
 import com.vidzy.app.engine.WanEngine
 import com.vidzy.app.log.L
+import com.vidzy.app.log.RunRec
+import com.vidzy.app.log.Runs
+import com.vidzy.app.engine.VideoLibrary
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/**
+ * What the gallery's "שוב" and "וריאציה" buttons hand to the create screen: the same prompt and
+ * settings, with the saved seed or a new one. [fromPicture]: the result started from a picture,
+ * which is not kept, so the user has to pick it again.
+ */
+data class Recipe(val prompt: String, val seed: Long, val model: String, val setting: String?, val image: Boolean,
+                  val fromPicture: Boolean)
+
+/** A [Recipe] waiting for the create screen to fill itself in (it never starts a run by itself). */
+object CreateDraft {
+    var pending by mutableStateOf<Recipe?>(null)
+
+    /** Fills the create screen from a gallery item and switches to it. */
+    fun open(r: Recipe) { pending = r; L.i("ui", "create screen filled from the gallery (model ${r.model})"); Nav.go(Tab.CREATE) }
+}
+
+/** [newSeed] null: the saved seed ("שוב"; null when it was not saved); otherwise a variation. */
+internal fun recipeOf(item: VideoLibrary.Item, newSeed: Long?): Recipe? {
+    val prompt = item.prompt ?: return null
+    val model = item.model ?: return null
+    val seed = newSeed ?: item.seed ?: return null
+    return Recipe(prompt, seed, model, item.setting, item.isImage, item.mode == "image")
+}
+
+/** The [TimeEstimate] key of what the create screen is set to make. */
+internal fun createKey(model: String, setting: String, image: Boolean) = TimeEstimate.key(model, setting, image)
 
 @Composable
 fun CreateScreen() {
@@ -67,8 +101,24 @@ fun CreateScreen() {
     var modelId by rememberSaveable { mutableStateOf(Models.WAN21.id) }
     var presetId by rememberSaveable { mutableStateOf("draft") }
     var makeImage by rememberSaveable { mutableStateOf(false) }
+    var advanced by rememberSaveable { mutableStateOf(false) }
     // LAB: models hidden in the lab are not offered; if the chosen one is hidden, the first one left is used.
     val offered = com.vidzy.app.lab.Lab.visible(ctx, Models.creatable)
+    // "שוב" / "וריאציה" from the gallery: fill everything in, start nothing.
+    val draft = CreateDraft.pending
+    LaunchedEffect(draft) {
+        val r = draft ?: return@LaunchedEffect
+        CreateDraft.pending = null
+        prompt = r.prompt; seedText = r.seed.toString()
+        offered.firstOrNull { it.id == r.model }?.let { m ->
+            modelId = m.id
+            presetId = r.setting?.takeIf { st -> m.presets.any { it.id == st } } ?: m.presets.firstOrNull()?.id ?: "draft"
+        }
+        Quality.entries.firstOrNull { it.name == r.setting }?.let { quality = it }
+        makeImage = r.image
+        image = null
+        if (r.fromPicture) Jobs.message = "הסרטון הזה התחיל מתמונה, והתמונה לא נשמרת. כדי לקבל אותו סרטון צריך לבחור אותה שוב."
+    }
     val spec = offered.firstOrNull { it.id == modelId } ?: offered.first()
     LaunchedEffect(spec.id) { modelId = spec.id }
     val isWan = spec.presets.isNotEmpty()
@@ -88,6 +138,15 @@ fun CreateScreen() {
         if (spec.backend == Backend.NPU) QnnNative.unsupportedChip(Device.chip(), android.os.Build.SOC_MODEL) else null
     }
 
+    // Prewarm: with Neodragon chosen, its pack ready and nothing running, load the first-frame
+    // graphs in the background while the prompt is typed; choosing another model lets them go.
+    val isNeodragon = spec.id == Packs.NEODRAGON
+    val warm = com.vidzy.app.engine.Prewarm.graphs(isNeodragon, ready, Jobs.active != null, npuWhy == null, image != null && !imageMode)
+    LaunchedEffect(warm, isNeodragon) {
+        if (warm.isNotEmpty()) Jobs.startPrewarm(ctx.applicationContext, warm)
+        else if (!isNeodragon) Jobs.dropPrewarm("model ${spec.id} chosen")
+    }
+
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri: Uri? ->
         if (uri != null) image = runCatching {
             ImageDecoder.decodeBitmap(ImageDecoder.createSource(ctx.contentResolver, uri)) { d, info, _ ->
@@ -102,10 +161,19 @@ fun CreateScreen() {
         }.onFailure { L.e("ui", "could not read picked image", it) }.getOrNull()
     }
 
-    Screen(if (isEdit) "עריכת תמונה" else if (imageMode) "יצירת תמונה" else "יצירת סרטון") {
+    val runs by produceState(emptyList<RunRec>(), Runs.tick.intValue) { value = withContext(Dispatchers.IO) { Runs.all() } }
+    val estimateKey = when {
+        imageMode -> createKey(spec.id, quality.name, true)
+        isFastWan || isNew -> createKey(spec.id, "", false)
+        isWan -> createKey(spec.id, preset?.id ?: "", false)
+        else -> createKey(spec.id, quality.name, false)
+    }
+    val typical = remember(runs, estimateKey) { TimeEstimate.typicalMs(runs, estimateKey) }
+
+    Screen(if (isEdit) "עריכת תמונה" else if (imageMode) "יצירת תמונה" else "יצירת סרטון", actions = { HeatChip() }) {
         GradientText("וידאו מטקסט, בלי אינטרנט", 22.sp, Modifier.enter(0))
         Section(Modifier.enter(1), title = "מודל") {
-            Segmented(offered, spec, { it.short }) { modelId = it.id; presetId = it.presets.firstOrNull()?.id ?: "draft" }
+            Segmented(offered, spec, { it.short }, perRow = 2) { modelId = it.id; presetId = it.presets.firstOrNull()?.id ?: "draft" }
             Spacer(Modifier.height(6.dp))
             Text(when {
                 isNew -> newModelHint(spec)
@@ -114,6 +182,11 @@ fun CreateScreen() {
                 imageMode -> "רץ על ה-NPU של הטלפון: רק השלב הראשון של Neodragon (SSD-1B) מצייר תמונה אחת, בכמה שניות."
                 else -> "רץ על ה-NPU של הטלפון: 49 פריימים, 2 שניות."
             }, color = C.Sub, fontSize = 12.sp)
+            if (isNeodragon && Jobs.active == null) when (Jobs.prewarm) {
+                com.vidzy.app.engine.Prewarm.State.LOADING -> Text("טוען את המודל מראש ברקע, כדי שהיצירה תתחיל מהר יותר.", color = C.Faint, fontSize = 11.sp)
+                com.vidzy.app.engine.Prewarm.State.READY -> Text("המודל טעון ומוכן: היצירה תתחיל מיד.", color = C.Faint, fontSize = 11.sp)
+                else -> {}
+            }
             if (!isWan && !isFastWan && !isNew) {
                 Spacer(Modifier.height(10.dp))
                 Segmented(listOf(false, true), makeImage, { if (it) "תמונה" else "סרטון" }) { makeImage = it }
@@ -182,19 +255,31 @@ fun CreateScreen() {
                     CircleIcon(Icons.Rounded.Close, "הסרה") { image = null }
                 }
             }
-            Section(Modifier.enter(5), title = "Seed (מספר התחלה)") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(seedText, { s -> seedText = s.filter { it.isDigit() }.take(10) }, Modifier.weight(1f),
-                        singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
-                        colors = fieldColors(), shape = RoundedCornerShape(16.dp))
-                    Spacer(Modifier.width(10.dp))
-                    CircleIcon(Icons.Rounded.Casino, "מספר התחלה אקראי") { seedText = (0..999_999).random().toString() }
+            Section(Modifier.enter(5)) {
+                Row(Modifier.fillMaxWidth().pressable { advanced = !advanced }, verticalAlignment = Alignment.CenterVertically) {
+                    Text("מתקדם", color = C.Text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                    if (!advanced) Text(Fmt.ltr("Seed $seedText"), color = C.Sub, fontSize = 13.sp)
+                    Spacer(Modifier.width(6.dp))
+                    Icon(if (advanced) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        if (advanced) "סגירת ההגדרות המתקדמות" else "פתיחת ההגדרות המתקדמות", tint = C.Sub, modifier = Modifier.size(22.dp))
                 }
-                Text(if (imageMode) "אותו תיאור ואותו מספר נותנים אותה תמונה. מספר אחר נותן גרסה אחרת."
-                    else "אותו תיאור ואותו מספר נותנים אותו סרטון. מספר אחר נותן גרסה אחרת.", color = C.Faint, fontSize = 11.sp)
+                if (advanced) {
+                    Text("Seed (מספר התחלה)", color = C.Sub, fontSize = 13.sp)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(seedText, { s -> seedText = s.filter { it.isDigit() }.take(10) }, Modifier.weight(1f),
+                            singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            textStyle = LocalTextStyle.current.copy(textDirection = TextDirection.Ltr),
+                            colors = fieldColors(), shape = RoundedCornerShape(16.dp))
+                        Spacer(Modifier.width(10.dp))
+                        CircleIcon(Icons.Rounded.Casino, "מספר התחלה אקראי") { seedText = (0..999_999).random().toString() }
+                    }
+                    Text(if (imageMode) "אותו תיאור ואותו מספר נותנים אותה תמונה. מספר אחר נותן גרסה אחרת."
+                        else "אותו תיאור ואותו מספר נותנים אותו סרטון. מספר אחר נותן גרסה אחרת.", color = C.Faint, fontSize = 11.sp)
+                }
             }
-            PrimaryButton(if (isEdit) "עריכה" else "יצירה", Modifier.fillMaxWidth(), icon = Icons.Rounded.AutoAwesome,
+            // The typical time of this model and setting on this phone; nothing before the first run.
+            val verb = if (isEdit) "עריכה" else "יצירה"
+            PrimaryButton(if (typical != null) "$verb · בערך ${TimeEstimate.he(typical)}" else verb, Modifier.fillMaxWidth(), icon = Icons.Rounded.AutoAwesome,
                 enabled = ready && npuWhy == null && prompt.isNotBlank() && running == null && ((!isFastWan && !isEdit) || image != null)) {
                 val seed = seedText.toLongOrNull() ?: 42L
                 val img = image
@@ -272,6 +357,11 @@ private fun GenerateProgress() {
             }
         } }
         NoiseWarning()
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { RemainingText(s) }
+            HeatChip()
+        }
+        if (s.cooling) CoolingNote()
         Spacer(Modifier.height(12.dp))
         val steps = when (s.model) {
             Packs.NEODRAGON -> Neodragon.STEPS

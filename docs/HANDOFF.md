@@ -70,8 +70,9 @@ What was tried in the cloud (x86 sd-cli at the pin 25168e5, draft settings, app 
   inputs, x86 vs the NDK build under qemu-aarch64 with 6 threads (flash attention on, as on the phone): the same result (step change correlation
   0.999997, mean relative difference 0.2-0.3% in every latent column, no NaN, no seam). So at the
   real size the ARM kernels, flash attention in fp16 and the 6-thread split are right, at least under
-  emulation. Inputs and DGL scripts: run x86 `cond_x86.dgl` (encodes the prompt, saves crossattn,
-  start noise, sigmas, one step), then `step_any.dgl` on the ARM build; 113 s on x86, 44 min in qemu.
+  emulation. Scripts: `convert/dgl/wan_step_save.dgl` on x86 (encodes the prompt, saves crossattn,
+  start noise, sigmas, one step), then `convert/dgl/wan_step_load.dgl` on the ARM build; 113 s on
+  x86, 44 min in qemu.
   TAE_RESULT_PLACEHOLDER
 - Not reproducible in the cloud: qemu runs threads on x86's strong memory order, so a thread race that
   only shows on real ARM cores cannot appear there; the "t4"/"t1" self-test modes cover that.

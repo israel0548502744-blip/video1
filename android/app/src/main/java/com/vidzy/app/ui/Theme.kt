@@ -335,8 +335,15 @@ fun SoftButton(
     }
 }
 
+/** One capsule of choices; with more than [perRow] options they wrap into several capsules, so labels stay readable. */
 @Composable
-fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, onSelect: (T) -> Unit) {
+fun <T> Segmented(options: List<T>, selected: T, label: (T) -> String, perRow: Int = options.size.coerceAtLeast(1), onSelect: (T) -> Unit) {
+    if (options.size > perRow) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (row in options.chunked(perRow)) Segmented(row, selected, label, row.size, onSelect)
+        }
+        return
+    }
     Row(
         Modifier.fillMaxWidth().clip(CircleShape).background(C.Sink).border(1.dp, C.Stroke, CircleShape).padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp),

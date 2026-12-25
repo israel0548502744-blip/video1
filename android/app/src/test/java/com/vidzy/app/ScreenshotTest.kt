@@ -195,6 +195,8 @@ class ScreenshotTest {
         Nav.tab = Tab.VIDEOS; shot("07b-videos-empty")
     }
     @Test fun models() { Nav.tab = Tab.MODELS; shot("03-models") }
+    /** The whole list, with the distilled CPU models (FastWan downloadable, rCM waiting for its upload). */
+    @Config(sdk = [34], qualifiers = "w360dp-h3400dp-mdpi") @Test fun modelsAll() { Nav.tab = Tab.MODELS; shot("03d-models-all") }
     @Test fun modelsMessage() {
         Nav.tab = Tab.MODELS; Jobs.message = Jobs.stoppedMessage(JobKind.DOWNLOAD, "בוטל בלחיצה על ביטול"); shot("03c-models-message")
     }

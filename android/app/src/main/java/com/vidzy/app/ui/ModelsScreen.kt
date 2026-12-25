@@ -104,6 +104,9 @@ private fun ModelCard(spec: ModelSpec, modifier: Modifier, tick: Int, idle: Bool
         }
         Spacer(Modifier.height(8.dp))
         Text(Txt.bidi(spec.status), color = C.Sub, fontSize = 12.sp)
+        if (spec.speed.isNotEmpty()) Text(Txt.bidi("מהירות: ${spec.speed}"), color = C.Sub, fontSize = 12.sp)
+        // Downloadable models show the size on their button; a model waiting for its upload says it here.
+        if (spec.totalBytes > 0 && spec.availability != Availability.DOWNLOAD && state is Packs.State.Missing) Text("גודל ההורדה: ${Fmt.bytes(spec.totalBytes)}", color = C.Sub, fontSize = 12.sp)
         Text("רישיון: ${spec.license}", color = C.Faint, fontSize = 11.sp)
 
         if (state is Packs.State.Partial) {

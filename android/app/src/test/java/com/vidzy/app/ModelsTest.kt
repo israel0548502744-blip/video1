@@ -29,9 +29,9 @@ class ModelsTest {
     }
 
     @Test fun wanPresetsFitTheModel() {
-        for (m in listOf(Models.WAN21, Models.WAN22_5B, Models.WAN21_RCM)) for (p in m.presets) {
-            // Wan 2.2 5B: 16x VAE and 2x2 patches -> multiples of 32; Wan 2.1: 8x VAE -> 16.
-            val mult = if (m == Models.WAN22_5B) 32 else 16
+        for (m in Models.all.filter { it.backend == com.vidzy.app.engine.Backend.CPU }) for (p in m.presets) {
+            // Wan 2.2 5B (and FastWan on it): 16x VAE and 2x2 patches -> multiples of 32; Wan 2.1: 8x VAE -> 16.
+            val mult = if (m == Models.WAN22_5B || m == Models.FASTWAN_CPU) 32 else 16
             assertEquals("${m.id} ${p.id} width", 0, p.width % mult)
             assertEquals("${m.id} ${p.id} height", 0, p.height % mult)
             assertEquals("${m.id} ${p.id} frames 4n+1", 1, p.frames % 4)
@@ -41,7 +41,7 @@ class ModelsTest {
     @Test fun wanPresetEngineOptionsAreWellFormed() {
         // Same format the native side parses: "key=t:value;..." with t in b, i, f, s, or F (float list).
         val item = Regex("[a-z_.]+=([bifs]:[^;]+|F:-?[0-9.]+(,-?[0-9.]+)*)")
-        for (m in listOf(Models.WAN21, Models.WAN22_5B, Models.WAN21_RCM)) for (p in m.presets) {
+        for (m in Models.all.filter { it.backend == com.vidzy.app.engine.Backend.CPU }) for (p in m.presets) {
             for (part in p.extras.split(';').filter { it.isNotEmpty() })
                 assertTrue("${m.id} ${p.id} '$part'", item.matches(part))
             assertTrue("${m.id} ${p.id} threads", p.threads >= 0)
@@ -72,21 +72,67 @@ class ModelsTest {
 
     @Test fun distilledPresetsRunWithoutCfg() {
         // cfg 1 makes stable-diffusion.cpp skip the negative prompt pass; the sigma count sets the steps.
-        for (p in Models.WAN21_RCM.presets) {
+        for (p in Models.WAN21_RCM.presets + Models.FASTWAN_CPU.presets) {
             assertEquals(p.id, 1f, p.cfg)
             assertEquals(p.id, "lcm", p.method)
             assertTrue(p.id, !p.extras.contains("cache.mode"))  // a step cache has nothing to skip in 2-4 steps
             val sigmas = p.extras.substringAfter("sample.sigmas=F:").split(',')
             assertEquals(p.id, p.steps + 1, sigmas.size)
         }
-        assertTrue(Models.WAN21_RCM !in Models.creatable)  // not before the converted file passed a real run
         assertTrue(Models.WAN21.presets.all { it.method == "euler" })
+        assertTrue(Models.WAN22_5B.presets.all { it.method == "euler" })
+    }
+
+    @Test fun fastWanOnTheCpuUsesTheDocumentedPreset() {
+        // stable-diffusion.cpp docs/models/wan.md (pinned 25168e5): lcm, 3 steps, cfg 1, sigmas 1,0.757,0.522,0.
+        val m = Models.FASTWAN_CPU
+        assertEquals(Availability.DOWNLOAD, m.availability)
+        assertTrue(m in Models.creatable)
+        for (p in m.presets) {
+            assertEquals("sample.sigmas=F:1.00000,0.75700,0.52200,0.00000", p.extras)
+            assertEquals(3, p.steps); assertEquals(24, m.fps)
+        }
+        // The run that passed on the server: 480x832, 13 frames.
+        assertTrue(m.presets.any { it.width == 480 && it.height == 832 && it.frames == 13 })
+        val dit = m.files.first()
+        assertEquals(Models.FASTWAN_CPU_GGUF_NAME, dit.name)
+        assertEquals(4_141_808_800, dit.size)
+        assertTrue(dit.url.contains("/resolve/8dd948e84ba5342cf3bf1cc0fcb3ce654100a611/"))  // pinned commit
+        // Text encoder and tiny decoder are Wan 2.2's very files, so the pack links them instead of downloading.
+        assertEquals(Models.WAN22_5B.files.drop(1), m.files.drop(1))
+    }
+
+    @Test fun rcmWaitsForItsUpload() {
+        val m = Models.WAN21_RCM
+        val dit = m.files.first()
+        assertEquals(Models.RCM_GGUF_NAME, dit.name)
+        assertEquals(1_519_451_808, dit.size)
+        assertTrue(Regex("[0-9a-f]{64}").matches(dit.sha256))
+        // umT5 and the tiny decoder are Wan 2.1's very files (linked, not downloaded twice); no preset needs the full VAE.
+        assertTrue(m.files.drop(1).all { it in Models.WAN21.files })
+        assertTrue(m.files.any { it.name.startsWith("taew2_1") })
+        assertTrue(m.presets.none { it.fullVae })
+        if (Models.RCM_GGUF_URL.isEmpty()) {
+            // Converted and run on the server, but no download address yet: listed, not offered.
+            assertEquals(Availability.NEEDS_UPLOAD, m.availability)
+            assertTrue(m !in Models.creatable)
+        } else {
+            assertEquals(Availability.DOWNLOAD, m.availability)
+            assertTrue(m in Models.creatable)
+        }
+        assertTrue(Models.creatable.all { it.availability == Availability.DOWNLOAD })
+    }
+
+    @Test fun everyCpuPackHasOneDiffusionFile() {
+        // WanEngine takes the first file whose name starts with "Wan" as the video model.
+        for (m in Models.all.filter { it.backend == com.vidzy.app.engine.Backend.CPU })
+            assertEquals(m.id, 1, m.files.count { it.name.startsWith("Wan") })
     }
 
     @Test fun fewStepPresetsHaveNoStepCache() {
         // A step cache predicts steps from a few warm-up steps; with 10 steps or fewer it saves little and
         // was on when the S25 turned out smears (2026-12-21), so no preset of 10 steps or fewer uses one.
-        for (m in listOf(Models.WAN21, Models.WAN22_5B, Models.WAN21_RCM)) for (p in m.presets)
+        for (m in Models.all.filter { it.backend == com.vidzy.app.engine.Backend.CPU }) for (p in m.presets)
             if (p.steps <= 10) assertTrue("${m.id} ${p.id}", !p.extras.contains("cache.mode"))
     }
 

@@ -138,6 +138,32 @@ note that it is rough). Setting: Reports → settings → מנוע → "תצוג
   that decoder, which would decode the whole video every preview step (~7 s on x86 at the draft size)
   and keep it loaded during sampling under run_once.
 
+## Distilled Wan on the CPU (2026-12-25, server-verified, NOT run on a phone)
+
+Two step-distilled Wan models through the same stable-diffusion.cpp path (pin 25168e5), details and
+all numbers in docs/DISTILLED_WAN.md, license evidence in docs/legal-evidence/:
+- **FastWan 2.2 TI2V 5B (CPU)** (`Models.FASTWAN_CPU`, id fastwan22_ti2v_5b_cpu, create screen "Wan 2.2
+  מהיר"): downloadable. Q6_K GGUF from PatiPix/FastWan2.2-TI2V-5B-GGUF (pinned commit, 4.14 GB, saved as
+  `Wan2.2-TI2V-5B-FastWan-Q6_K.gguf`) + Wan 2.2's umT5 and taew2_2 (hard-linked). Preset 480×832, 13
+  frames, 3 steps, lcm, cfg 1, sigmas 1, 0.757, 0.522, 0. Server: 140 s total with sd-cli (37 s/step),
+  128 s through the JNI bridge (35 s/step, peak 4.4 GB with run_once); a clear fox in snow. 320×576 came
+  out blotchy, so no smaller preset. Our own Q4_K (2.85 GB, 29 s/step, same look) is not hosted.
+- **rCM Wan 2.1 1.3B** (`Models.WAN21_RCM`, id wan21_1_3b_rcm): converted (`tools/rcm/convert_rcm.py`, no
+  torch needed, + `sd-cli -M convert --type q8_0`, reproducible bytes) and run: presets 256×256 2 steps
+  (100 s sd-cli, 81 s JNI, peak 3.1 GB with run_once), 416×240 4 steps (254 s), 320×576 4 steps
+  (450 s), all clear foxes. Listed with the chip "ממתין להעלאה" and kept off the create screen
+  because the 1.52 GB GGUF is only on the build server
+  (`/home/user/wanhf/rcm/Wan2.1-T2V-1.3B-rCM-Q8_0.gguf`). **Manual step:** upload it and set
+  `Models.RCM_GGUF_URL` (docs/DISTILLED_WAN.md, "Upload"); size and SHA-256 are already in Models.kt.
+- New: `Availability.NEEDS_UPLOAD`, `ModelSpec.speed` (measured speed line on the models screen, also
+  for Wan 2.1/2.2), `Models.creatable` = the downloadable models, `FewStep.FASTWAN_SIGMAS`; the create
+  screen's model picker wraps two per row (`Segmented(perRow)`), since five names no longer fit one row.
+  Screenshot of the whole models list: `03d-models-all.png`.
+- Not tested: anything on the phone (speed, memory, heat, the hard links between the new packs and
+  the Wan 2.1/2.2 packs, whether the phone's smears also hit these models). First phone test for
+  FastWan: Models → FastWan 2.2 (CPU) download (7.8 GB with umT5, less if Wan 2.2 is installed), then
+  one video with the default prompt.
+
 ## Wan on the NPU (Qualcomm AI Hub, not in the app yet)
 
 `convert/wan_export.py` → `convert/aihub_compile.py` (precompiled_qnn_onnx, QAIRT 2.51) → profiled
@@ -252,8 +278,8 @@ backend; the text encoder and the decoder stay on the CPU (`backend=s:diffusion=
 
 - **~5x faster Wan on the CPU:** a distilled Wan (few steps, no CFG, so one model pass per step
   instead of two). The user wants this, but only after the app works end to end.
-  Candidate chosen and code prepared (2026-12-18): rCM Wan 2.1 1.3B, see docs/DISTILLED_WAN.md.
-  Weights not converted or run yet.
+  Done on the server 2026-12-25 (see "Distilled Wan on the CPU"): FastWan 2.2 5B downloadable,
+  rCM Wan 2.1 1.3B waiting for its upload. Neither run on a phone.
 - GPU (OpenCL Adreno in sd.cpp) only after the CPU path is confirmed on the phone.
 - NPU accuracy: the fp16 chain check showed error building up across blocks (blocks0 chain SNR
   29 dB). Needs a look before the NPU path goes into the app.

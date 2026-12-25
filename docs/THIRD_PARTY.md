@@ -161,3 +161,12 @@ Copyright 2015 The Rubik Project Authors. SIL Open Font License 1.1 (https://ope
 - ONNX Runtime (onnxruntime-android-qnn 1.29.0): MIT License, Microsoft.
 - Qualcomm AI Engine Direct / QNN runtime (com.qualcomm.qti:qnn-runtime 2.51.0): Qualcomm's QNN license (redistribution of the runtime libraries in apps is allowed under its terms; check before any public release).
 - AndroidX, Jetpack Compose, Kotlin coroutines: Apache License 2.0.
+
+## Distilled Wan models on the CPU (downloaded by the app, not in the APK)
+
+- rCM Wan 2.1 T2V 1.3B: weights from https://huggingface.co/worstcoder/rcm-Wan (Apache-2.0 per the
+  model card; unofficial reproduction of NVlabs/rcm, Apache-2.0), converted to GGUF here
+  (`tools/rcm/convert_rcm.py`, own code). Not hosted yet. Evidence: docs/legal-evidence/rcm-wan21-1.3b.md.
+- FastWan 2.2 TI2V 5B: FastVideo's weights (Apache-2.0) as the Q6_K GGUF of
+  https://huggingface.co/PatiPix/FastWan2.2-TI2V-5B-GGUF (Apache-2.0). Evidence:
+  docs/legal-evidence/fastwan22-ti2v-5b-cpu.md.

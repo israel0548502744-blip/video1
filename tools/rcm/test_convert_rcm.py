@@ -36,4 +36,51 @@ bad = c.to_wan(fake(blocks=3))
 assert any(p.startswith("extra") for p in c.check(bad, ref))
 missing = c.to_wan(fake()); del missing["head.head.weight"]
 assert "missing head.head.weight" in c.check(missing)
+# --- load_pt: a hand-made PyTorch zip checkpoint (no torch needed), and the restricted unpickler ---
+import json, pickle, struct, tempfile, zipfile
+
+def u(t): b = t.encode(); return b"X" + struct.pack("<I", len(b)) + b
+def i(n): return b"J" + struct.pack("<i", n)
+def g(mod, name): return b"c" + mod.encode() + b"\n" + name.encode() + b"\n"
+def tup(*items): return b"(" + b"".join(items) + b"t"
+def tensor(kind, key, numel, offset, size, stride):
+    st = tup(u("storage"), g("torch", kind), u(key), u("cpu"), i(numel)) + b"Q"
+    return g("torch._utils", "_rebuild_tensor_v2") + tup(st, i(offset), tup(*map(i, size)), tup(*map(i, stride)), b"\x89", g("collections", "OrderedDict") + b")R") + b"R"
+
+def checkpoint(path, pkl, data):
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as z:
+        z.writestr("ck/data.pkl", pkl); z.writestr("ck/byteorder", "little")
+        for k, v in data.items(): z.writestr("ck/data/" + k, v)
+
+pe = np.arange(2 * 64, dtype=np.uint16)              # bf16 bits, 2 x 64 (rCM's Linear patch embedding)
+mod = np.arange(6, dtype=np.uint16)                  # stored [3, 2], read transposed as [2, 3]
+pkl = (b"\x80\x02" + g("collections", "OrderedDict") + b")R(" +
+       u("net.patch_embedding.weight") + tensor("BFloat16Storage", "0", 128, 0, (2, 64), (64, 1)) +
+       u("net.head.modulation") + tensor("BFloat16Storage", "1", 6, 0, (2, 3), (1, 2)) +
+       u("net.accum_iteration") + tensor("LongStorage", "2", 1, 0, (), ()) + b"u.")
+with tempfile.TemporaryDirectory() as d:
+    src = os.path.join(d, "ck.pt")
+    checkpoint(src, pkl, {"0": pe.tobytes(), "1": mod.tobytes(), "2": np.int64(7).tobytes()})
+    st = c.load_pt(src)
+    assert st["net.patch_embedding.weight"].shape == (2, 64) and st["net.patch_embedding.weight"].dtype == "BF16"
+    assert st["net.head.modulation"].array.tolist() == [[0, 2, 4], [1, 3, 5]]  # strides honoured
+    out = c.to_wan(st)
+    assert sorted(out) == ["head.modulation", "patch_embedding.weight"], sorted(out)  # counters dropped
+    assert out["patch_embedding.weight"].shape == (2, 16, 1, 2, 2)
+    dst = os.path.join(d, "out.safetensors")
+    c.save_safetensors(out, dst, {"source": "test"})
+    raw = open(dst, "rb").read()
+    n = struct.unpack("<Q", raw[:8])[0]; hdr = json.loads(raw[8:8 + n]); body = raw[8 + n:]
+    assert n % 8 == 0 and hdr["__metadata__"] == {"source": "test"}
+    e = hdr["patch_embedding.weight"]
+    assert e["dtype"] == "BF16" and e["shape"] == [2, 16, 1, 2, 2]
+    a, b = e["data_offsets"]
+    assert np.frombuffer(body[a:b], np.uint16).tolist() == pe.tolist()  # bytes unchanged, only the shape moved
+
+    evil = os.path.join(d, "evil.pt")
+    checkpoint(evil, b"\x80\x02" + g("os", "system") + tup(u("true")) + b"R.", {})
+    try:
+        c.load_pt(evil); raise AssertionError("os.system was not refused")
+    except pickle.UnpicklingError:
+        pass
 print("ok")

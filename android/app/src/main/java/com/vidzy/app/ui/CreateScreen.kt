@@ -164,7 +164,7 @@ fun CreateScreen() {
     Screen(if (imageMode) "יצירת תמונה" else "יצירת סרטון", actions = { HeatChip() }) {
         GradientText("וידאו מטקסט, בלי אינטרנט", 22.sp, Modifier.enter(0))
         Section(Modifier.enter(1), title = "מודל") {
-            Segmented(Models.creatable, spec, { it.short }) { modelId = it.id; presetId = it.presets.firstOrNull()?.id ?: "draft" }
+            Segmented(Models.creatable, spec, { it.short }, perRow = 2) { modelId = it.id; presetId = it.presets.firstOrNull()?.id ?: "draft" }
             Spacer(Modifier.height(6.dp))
             Text(when {
                 isFastWan -> "רץ על ה-NPU של Snapdragon 8 Elite. מתמונה לסרטון בלבד: 480×480, 49 פריימים (2 שניות), 3 צעדים."

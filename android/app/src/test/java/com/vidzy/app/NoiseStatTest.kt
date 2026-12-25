@@ -83,6 +83,21 @@ class NoiseStatTest {
         assertFalse(NoiseStat.warn(1, 0, s))
     }
 
+    /**
+     * Real previews from the JNI bridge (host x86 build, Wan 2.1 1.3B Q8_0, 256×256, 17 frames, 10 steps,
+     * seed 42, "a red car on green grass under a blue sky"): steps 3 and 10, 32×32, big-endian ARGB ints.
+     */
+    @Test fun realWanPreviewsAreNotNoise() {
+        for (name in listOf("wan21_step3", "wan21_step10")) {
+            val bytes = javaClass.classLoader!!.getResourceAsStream("preview/$name.argb")!!.use { it.readBytes() }
+            val px = java.nio.ByteBuffer.wrap(bytes).asIntBuffer().let { b -> IntArray(b.remaining()).also { b.get(it) } }
+            assertEquals(32 * 32, px.size)
+            val s = NoiseStat.of(px, 32, 32)
+            assertTrue("$name: ${s.summary()}", s.hf < 0.3f)
+            assertFalse(s.looksLikeNoise)
+        }
+    }
+
     @Test fun previewInterval() {
         assertEquals(1, WanEngine.previewInterval(4))
         assertEquals(1, WanEngine.previewInterval(10))

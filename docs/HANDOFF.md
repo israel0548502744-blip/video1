@@ -110,6 +110,34 @@ Next step on the phone: Reports → test mode on → "אבחון Wan" → save l
 the phone's latent means the DiT/sampler is wrong on the phone (then try modes noflash, t4, t1 by hand);
 a clean decode means the phone's decoder is the problem.
 
+## Wan live preview (2026-12-25, NOT run on a phone)
+
+While Wan samples, the create screen shows a rough picture under the progress ("תצוגה מקדימה", with a
+note that it is rough). Setting: Reports → settings → מנוע → "תצוגה מקדימה בזמן היצירה" (on by default).
+- How: `SdNative.generate(..., previewInterval, SdPreview)`. The JNI registers the progress callback with
+  stable-diffusion.cpp's preview options (mode `proj`, `denoised`, interval = `WanEngine.previewInterval`
+  = steps/10, at least 1). `proj` is the engine's fixed latent-to-RGB matrix on the predicted final latent:
+  no decoder runs, so it costs almost nothing, but the picture is at latent size (32×32 for 256×256 Wan
+  2.1, 1/16 for Wan 2.2) and its colors are only approximate (it overshoots: a snowy video previews as
+  plain white). The middle latent frame goes to Kotlin as ARGB ints, at most once a second, on the sampling
+  thread (Kotlin only builds a tiny Bitmap and stores it in `Jobs.preview`). Not used for the self-test or
+  the benchmark. Cancel works as before.
+- Noise figure (`engine/NoiseStat.kt`, `NoiseStatTest`): high-frequency share of the brightness (mean
+  squared neighbour difference / 2·variance; ~1.0 for pure noise, small for pictures), overall and for 4
+  column bands. Logged per preview (`preview step k/n: hf …, bands […], std …`, no prompt). From half the
+  steps on, hf ≥ 0.8 with std ≥ 4 logs one warning (`preview still looks like pure noise`, run note
+  `preview_noise_warning`) and shows the inverted chip "נראה כמו רעש". It never cancels.
+- Tested (x86 only): a host build of vidzy_sd.cpp (pinned sd.cpp built with -fPIC) called from a Java
+  harness with the real Wan 2.1 1.3B Q8_0 + umT5 Q4_K_M + taew2_1 files: 128×128/5 frames/4 steps gave
+  4 previews (16×16, one per step) and the video; 256×256/17 frames/10 steps gave 10 previews (32×32,
+  frame 2 of 5) that match the final video (sky over grass), hf 0.014-0.124 (far below 0.8); cancel at
+  step 2 with the preview on stopped the run ("DGL run cancelled"). Two of those real previews are test
+  fixtures (`src/test/resources/preview/`). The noise warning was only tested on synthetic noise.
+  Not tested: anything on the phone (the preview card, its cost per step, memory), the Wan 2.2 preview.
+- TAE previews were not used: with the tiny decoder as the main decoder the engine's preview decoder is
+  that decoder, which would decode the whole video every preview step (~7 s on x86 at the draft size)
+  and keep it loaded during sampling under run_once.
+
 ## Wan on the NPU (Qualcomm AI Hub, not in the app yet)
 
 `convert/wan_export.py` → `convert/aihub_compile.py` (precompiled_qnn_onnx, QAIRT 2.51) → profiled

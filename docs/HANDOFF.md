@@ -9,9 +9,42 @@
 | (phone) | apk-2 on the S25: benchmark, NPU check, 3 runs | **on the phone**: 3/3 passed, cold 306 ms, warm 162-169 ms, load 112 ms, 20 runs 12 ms, peak 241 MB (user's screenshots, 2026-12-16) |
 | apk-3 | Wan 2.1 1.3B and Wan 2.2 5B on the CPU via stable-diffusion.cpp; model cards for all four models; model picker in create/benchmark. First build in the public repo israel0548502744-blip/video1 (CI counts from 3 there) | CI build + 27 tests; JNI bridge run for real on x86 with the real model (see below); not on a phone |
 | apk-21 | branch claude/vidzy-merged-4mur6e: apk-17 + model lab, editor/export, live preview, LTX-Video and image edit (hidden, "בהכנה"). Without the build session's own unpushed work (faster Neodragon, Wan noise) | CI build, 258 tests (257 passed, 1 skipped: needs real FastWan files), 29 screenshots looked at, fixed key checked in the APK (cert sha256 74ea7b0f...), versionCode 21; not on a phone |
+| (next, apk-27 or later) | branch claude/vidzy-merged-1798199694, merge 7e2759f: line T (long video, lab, editor/export, live preview, LTX/image edit) + line M (Neodragon speed and QNN 2.49 runtime, time estimates, again/variation, heat chip, tools screen, latent dump, FastWan CPU, rCM). See "Merged state" | local build: 329 tests (328 passed, 1 skipped), screenshots looked at; not built in CI, not pushed, not on a phone |
 
 The NPU path (ORT 1.29 + QNN 2.51 + EPContext wrapper) is proven on the S25 by the canary.
 Neodragon itself has not run on a phone yet (the public binaries are wired in on agents/neodragon-npu; not built or tested).
+
+## Merged state (2026-12-25, merge 7e2759f, NOT built in CI, NOT run on a phone)
+
+Branch `claude/vidzy-merged-1798199694` = line T (pub/claude/project-thread-mumv98 @ 6c00536) merged
+with line M (`claude/loving-gates-skffk9` @ b7b404e). Both lines split at 02e9c6d.
+- **Only in T (all kept):** long video (tab "ארוך"), model lab, post-export editor and export (GIF...),
+  live preview with the noise check that offers to stop (`LivePreview`, `NoiseCheck`, `PreviewCard`,
+  `SdNative.setPreview`, setting `Prefs.livePreview`), LTX-Video and image edit (`NewModels`, state
+  PREPARING, `ModelSpec.terms`; hidden until their files exist), CI log step with test count and screenshots.
+- **Only in M (added):** Neodragon speed (`GraphKeep.ONCE_PER_RUN`, `QnnDirectCache.pin`, `Prewarm`, QNN
+  2.49 runtime: `native/fetch_qnn_runtime.py`, `QnnRuntime`, setting `qnnMatchNeodragon`), `TimeEstimate`,
+  result details and "שוב"/"וריאציה" in the gallery, `HeatChip`, seed under "מתקדם", the tools screen,
+  notification with cancel and thumbnail, Wan diagnostics (spectrum off for drafts, mode ladder, latent
+  dump `engine/Latents.kt` + JNI capture + `convert/decode_latent.py`), FastWan 2.2 CPU and rCM
+  (NEEDS_UPLOAD), `ModelSpec.speed`, two-per-row model picker, docs/DISTILLED_WAN.md, docs/NPU_NEW_MODELS.md.
+- **Dropped:** M's own live preview (b2dac79, 5976ca4: `NoiseStat`, M's `SdPreview`/proj preview JNI
+  arguments, `LivePreviewCard`, `Prefs.wanPreview`, `NoiseStatTest`, `src/test/resources/preview/`
+  fixtures). T's preview does the same job; nothing of M's was needed by it.
+- **Bottom bar:** יצירה · ארוך · גלריה · מודלים · כלים. "כלים" opens the model lab, the benchmark and the
+  reports (+ heat and the notifications hint). The lab is also on the create and models screens; the
+  editor opens from a gallery card ("עריכה"). The "done" notification opens the tab of the job (create,
+  long, gallery for an edit, models for a download).
+- **JNI (`vidzy_sd.cpp`):** `generate(..., extras, latentPath, listener)` keeps M's latent capture;
+  `setPreview` keeps T's tae preview. `cancel` cancels both the generation and the DGL context. Not checked:
+  whether T's preview pictures arrive during a latent-saving run (DGL path, test mode only).
+- **Neodragon:** after the MMDiT loop the stage graphs are freed (M's choice, room for the decoder); T's
+  long-video tap of the units is kept.
+- **CI version:** `BUILD_NUMBER` = the larger of run number + 2 and (newest `apk-N` release + 1), at
+  least 27 (releases went up to apk-26 = run 24). The fixed signing key from secrets is unchanged.
+- **Tested:** local `./gradlew assembleDebug testDebugUnitTest` (native part compiled): 329 tests, 328
+  passed, 1 skipped (needs real FastWan files). Screenshots looked at: 01-create, 08-tools, 03d-models-all,
+  10-long-start, 02d-live-preview. Not tested: CI, anything on the phone.
 
 ## Wan on the CPU (stable-diffusion.cpp)
 

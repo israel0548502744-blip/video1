@@ -73,7 +73,9 @@ What was tried in the cloud (x86 sd-cli at the pin 25168e5, draft settings, app 
   emulation. Scripts: `convert/dgl/wan_step_save.dgl` on x86 (encodes the prompt, saves crossattn,
   start noise, sigmas, one step), then `convert/dgl/wan_step_load.dgl` on the ARM build; 113 s on
   x86, 44 min in qemu.
-  TAE_RESULT_PLACEHOLDER
+- Tiny decoder (taew2_1) at the draft size on ARM: decoding the same 256×256×17 latent with the NDK
+  build under qemu (6 threads) gives the x86 frames (MAE 0.018 of 255, max 1, same in every column
+  band: no seam). 27 min in qemu.
 - Not reproducible in the cloud: qemu runs threads on x86's strong memory order, so a thread race that
   only shows on real ARM cores cannot appear there; the "t4"/"t1" self-test modes cover that.
 

@@ -5,6 +5,7 @@
 #include <android/log.h>
 #include <atomic>
 #include <cstring>
+#include <ctime>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -334,10 +335,55 @@ static jobjectArray generate_with_latent(JNIEnv* env, Handle* h, const sd_vid_ge
     return out;
 }
 
+// Live preview (SdNative.generate's previewInterval > 0): the engine's cheap latent-to-RGB projection
+// ("proj", no decoder runs) of the predicted final video, every N sampling steps. The middle frame goes
+// to Kotlin as ARGB ints, at most once per kPreviewMinMs, on the sampling thread (the Kotlin side only
+// stores it, so sampling waits microseconds).
+static const int64_t kPreviewMinMs = 1000;
+
 struct ProgressSink {
-    jobject listener;
-    jmethodID method;
+    jobject listener = nullptr;
+    jmethodID method = nullptr;
+    jobject preview = nullptr;
+    jmethodID preview_method = nullptr;
+    int64_t last_preview_ms = -kPreviewMinMs;
 };
+
+static int64_t now_ms() {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t) ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+static void send_preview(JNIEnv* env, ProgressSink* sink, const sd_generation_progress_t* p) {
+    if (!sink->preview || !p->stage_data) return;
+    const auto* sp = static_cast<const sd_sampling_progress_t*>(p->stage_data);
+    const sd_progress_frames_t& fr = sp->denoised;
+    if (fr.frame_count <= 0 || !fr.frames) return;
+    int64_t now = now_ms();
+    if (now - sink->last_preview_ms < kPreviewMinMs) return;
+    int idx = fr.frame_count / 2;
+    const sd_tensor_t* t = fr.frames[idx];
+    if (!t || sd_tensor_rank(t) < 3 || sd_tensor_type(t) != SD_TENSOR_U8) return;
+    int64_t c = sd_tensor_dim(t, 0), w = sd_tensor_dim(t, 1), hh = sd_tensor_dim(t, 2);
+    if (c < 1 || w < 1 || hh < 1 || w * hh > 4096 * 4096) return;
+    const auto* src = static_cast<const uint8_t*>(sd_tensor_data(t));
+    if (!src) return;
+    std::vector<jint> px((size_t) (w * hh));
+    for (int64_t i = 0; i < w * hh; ++i) {
+        const uint8_t* q = src + i * c;
+        uint32_t r = q[0], g = c >= 3 ? q[1] : q[0], b = c >= 3 ? q[2] : q[0];
+        px[(size_t) i] = (jint) (0xFF000000u | (r << 16) | (g << 8) | b);
+    }
+    jintArray arr = env->NewIntArray((jsize) px.size());
+    if (!arr) { env->ExceptionClear(); return; }
+    env->SetIntArrayRegion(arr, 0, (jsize) px.size(), px.data());
+    env->CallVoidMethod(sink->preview, sink->preview_method, (jint) p->completed, (jint) p->total, (jint) w, (jint) hh,
+                        (jint) idx, (jint) fr.frame_count, arr);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    env->DeleteLocalRef(arr);
+    sink->last_preview_ms = now;
+}
 
 static void progress_cb(const sd_generation_progress_t* p, void* data) {
     auto* sink = static_cast<ProgressSink*>(data);
@@ -345,8 +391,12 @@ static void progress_cb(const sd_generation_progress_t* p, void* data) {
     JNIEnv* env = env_for_thread();
     if (!env) return;
     float stepSec = 0.f;
-    if (p->stage && strcmp(p->stage, "sampling") == 0 && p->stage_data)
+    bool sampling = p->stage && strcmp(p->stage, "sampling") == 0;
+    if (sampling && p->stage_data)
         stepSec = static_cast<const sd_sampling_progress_t*>(p->stage_data)->step_seconds;
+    // The preview first, so the screen has it when the step's progress (and the heat check) arrive.
+    if (sampling && p->completed > 0) send_preview(env, sink, p);
+    if (!sink->listener) return;
     jstring stage = env->NewStringUTF(p->stage ? p->stage : "");
     jstring detail = env->NewStringUTF(p->detail ? p->detail : "");
     env->CallVoidMethod(sink->listener, sink->method, stage, detail, (jlong) p->completed, (jlong) p->total, (jfloat) stepSec);
@@ -360,19 +410,43 @@ extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_vidzy_app_engine_SdNative_generate(JNIEnv* env, jclass, jlong ptr, jstring jprompt, jstring jneg,
                                             jint width, jint height, jint frames, jint steps, jfloat cfg,
                                             jfloat flowShift, jlong seed, jstring jmethod, jstring jextras,
-                                            jstring jlatent, jobject listener) {
+                                            jstring jlatent, jobject listener, jint previewInterval,
+                                            jobject previewListener) {
     t_error.clear();
     auto* h = reinterpret_cast<Handle*>(ptr);
     if (!h || !h->ctx) { t_error = "no context"; return nullptr; }
     std::string prompt = str(env, jprompt), neg = str(env, jneg), method = str(env, jmethod);
     std::string extras = str(env, jextras), latent_path = str(env, jlatent);
 
-    ProgressSink sink{nullptr, nullptr};
+    ProgressSink sink;
     if (listener) {
         sink.listener = env->NewGlobalRef(listener);
         jclass lc = env->GetObjectClass(listener);
         sink.method = env->GetMethodID(lc, "onProgress", "(Ljava/lang/String;Ljava/lang/String;JJF)V");
-        sd_ctx_set_progress_callback(h->ctx, progress_cb, &sink, nullptr);
+        env->DeleteLocalRef(lc);
+    }
+    if (previewListener && previewInterval > 0) {
+        jclass pc = env->GetObjectClass(previewListener);
+        jmethodID m = env->GetMethodID(pc, "onPreview", "(IIIIII[I)V");
+        env->DeleteLocalRef(pc);
+        if (m) { sink.preview = env->NewGlobalRef(previewListener); sink.preview_method = m; }
+        else env->ExceptionClear();
+    }
+    bool registered = false;
+    if (sink.listener || sink.preview) {
+        sd_progress_options_t popt{};
+        popt.console_progress = false;
+        popt.preview.mode = sink.preview ? "proj" : "none";
+        popt.preview.interval = sink.preview ? previewInterval : 0;
+        popt.preview.denoised = sink.preview != nullptr;
+        popt.preview.noisy = false;
+        sd_status_t ps = sd_ctx_set_progress_callback(h->ctx, progress_cb, &sink, &popt);
+        if (ps != SD_STATUS_OK && sink.preview) {  // keep the progress, drop the preview
+            __android_log_write(ANDROID_LOG_WARN, TAG, "preview options rejected; progress without preview");
+            env->DeleteGlobalRef(sink.preview); sink.preview = nullptr;
+            ps = sink.listener ? sd_ctx_set_progress_callback(h->ctx, progress_cb, &sink, nullptr) : ps;
+        }
+        registered = ps == SD_STATUS_OK;
     }
     sd_cancel_generation(h->ctx, SD_CANCEL_RESET);
 
@@ -409,10 +483,9 @@ Java_com_vidzy_app_engine_SdNative_generate(JNIEnv* env, jclass, jlong ptr, jstr
         if (s != SD_STATUS_OK) { set_error(s == SD_STATUS_CANCELLED ? "cancelled" : "sd_generate_video", s); result = nullptr; }
     }
     sd_opt_free(o);
-    if (listener) {
-        sd_ctx_set_progress_callback(h->ctx, nullptr, nullptr, nullptr);
-        env->DeleteGlobalRef(sink.listener);
-    }
+    if (registered) sd_ctx_set_progress_callback(h->ctx, nullptr, nullptr, nullptr);
+    if (sink.listener) env->DeleteGlobalRef(sink.listener);
+    if (sink.preview) env->DeleteGlobalRef(sink.preview);
     if (via_latent) return via_latent;
     if (!result) return nullptr;
 

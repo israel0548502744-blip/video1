@@ -356,10 +356,37 @@ private fun GenerateProgress() {
             StepRow(label, when { idx < 0 -> StepState.PENDING; i < idx -> StepState.DONE; i == idx -> StepState.ACTIVE; else -> StepState.PENDING },
                 if (i == idx) s.detail.ifBlank { null } else null)
         }
+        Jobs.preview?.let { LivePreviewCard(it) }
         Spacer(Modifier.height(10.dp))
         SoftButton("ביטול", Modifier.fillMaxWidth(), icon = Icons.Rounded.Close) { Jobs.cancel() }
     }
 }
+
+/**
+ * Wan's rough live preview (the picture itself may be in color; the frame around it stays black and
+ * white). An inverted chip says when it still looks like pure noise after half the steps.
+ */
+@Composable
+internal fun LivePreviewCard(pv: com.vidzy.app.engine.LivePreview) {
+    val img = remember(pv) { pv.bitmap.asImageBitmap() }
+    Spacer(Modifier.height(12.dp))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("תצוגה מקדימה", color = C.Text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        if (pv.looksLikeNoise) Chip(NOISE_CHIP, strong = true)
+    }
+    Spacer(Modifier.height(8.dp))
+    val shape = RoundedCornerShape(14.dp)
+    val ratio = (pv.bitmap.width.toFloat() / pv.bitmap.height.coerceAtLeast(1)).coerceIn(0.4f, 2.5f)
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Image(img, "תצוגה מקדימה", Modifier.height(150.dp).aspectRatio(ratio).clip(shape).border(1.dp, C.Stroke, shape),
+            contentScale = ContentScale.FillBounds, filterQuality = androidx.compose.ui.graphics.FilterQuality.Low)
+    }
+    Spacer(Modifier.height(6.dp))
+    Text("גסה ומטושטשת: ניחוש של המודל לסרטון הסופי בצעד ${pv.step} מתוך ${pv.total}, בלי פענוח. הצבעים והפרטים ישתנו.",
+        color = C.Faint, fontSize = 11.sp)
+}
+
+const val NOISE_CHIP = "נראה כמו רעש"
 
 /** What a quality level means for an image (SSD-1B's own size; NORMAL adds the 2x upscaler). */
 internal fun imageDetail(q: Quality) = if (q.upscale) "גודל SSD-1B, עם הגדלה פי 2 (אם הגודל מתאים למגדיל)" else "הגודל של SSD-1B, בלי הגדלה"

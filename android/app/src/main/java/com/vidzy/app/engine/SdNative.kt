@@ -9,6 +9,15 @@ fun interface SdProgress {
 }
 
 /**
+ * A rough live preview from the native engine: the middle frame of the predicted final video as ARGB
+ * ints ([width]·[height], latent resolution: 1/8 of the video's size for Wan 2.1), made by the engine's
+ * latent-to-RGB projection without a decoder. Called on the sampling thread: keep it short.
+ */
+fun interface SdPreview {
+    fun onPreview(step: Int, total: Int, width: Int, height: Int, frame: Int, frames: Int, argb: IntArray)
+}
+
+/**
  * stable-diffusion.cpp (MIT) through JNI: Wan video generation on the CPU, or, as an experimental
  * option, with the video model on the GPU (see [Gpu]).
  * One context holds the model paths; components load on the first generation.
@@ -53,10 +62,12 @@ object SdNative {
      * One RGB array (width·height·3) per frame, or null (see [lastError]).
      * [latentPath]: when not null, the final latent (before the decoder) is also saved there as a NumPy
      * .npy file. If that cannot be done the video is still made the usual way, and [lastError] says why.
+     * [previewInterval] > 0 with a [preview]: a rough preview every that many sampling steps (at most one a second).
      */
     @JvmStatic external fun generate(handle: Long, prompt: String, negative: String, width: Int, height: Int, frames: Int,
                                      steps: Int, cfg: Float, flowShift: Float, seed: Long, method: String,
-                                     extras: String, latentPath: String?, listener: SdProgress?): Array<ByteArray>?
+                                     extras: String, latentPath: String?, listener: SdProgress?,
+                                     previewInterval: Int, preview: SdPreview?): Array<ByteArray>?
 
     /** Called from native code for every engine log line at info level and above. */
     @JvmStatic fun onNativeLog(level: Int, text: String) {

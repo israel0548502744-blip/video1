@@ -81,6 +81,8 @@ object Jobs {
     var message by mutableStateOf<String?>(null)
     /** Typical total time of the running generation, from past runs (ui.TimeEstimate); null = no history. */
     var expectMs by mutableStateOf<Long?>(null); internal set
+    /** Wan's rough live preview of the running generation (null: none yet, or preview off). */
+    var preview by mutableStateOf<com.vidzy.app.engine.LivePreview?>(null); internal set
 
     /** Looks up how long runs like this one took before; done at the start of each generation. */
     private fun expect(model: String, setting: String, image: Boolean = false) {
@@ -118,6 +120,7 @@ object Jobs {
         cancelFlag = false
         message = null
         expectMs = null
+        preview = null
         active = JobState(kind)
         val service = WorkService.start(ctx, kind)
         job = scope.launch {
@@ -134,7 +137,7 @@ object Jobs {
             }
             // The service is let go before the next job can start, so a new job's service is never
             // stopped by the one that just ended.
-            finally { WorkService.stop(ctx, service); active = null; cancelReason = null }
+            finally { WorkService.stop(ctx, service); active = null; preview = null; cancelReason = null }
         }
     }
 
@@ -368,7 +371,8 @@ object Jobs {
                     File(f.parentFile, "${run.id}.json").writeText(com.vidzy.app.engine.Latents.meta(spec, preset, seed, engine.mode, engine.threadsFor(preset), run.id))
                     com.vidzy.app.engine.Latents.prune(ctx)
                 } else null
-                engine.generate(WanRequest(prompt, seed, preset), run, videoFile(ctx, run.id), cancelCheck(), latent) { p ->
+                val onPreview: ((com.vidzy.app.engine.LivePreview) -> Unit)? = if (Prefs.wanPreview) { pv -> preview = pv } else null
+                engine.generate(WanRequest(prompt, seed, preset), run, videoFile(ctx, run.id), cancelCheck(), latent, onPreview) { p ->
                     update(JobState(JobKind.GENERATE, p.step, p.fraction, p.detail, model = spec.id))
                 }
             }

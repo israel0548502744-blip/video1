@@ -266,6 +266,10 @@ internal fun SettingsPane() {
             ToggleRow("לכלול פרומפטים בדוחות", "כבוי: נשמרים רק האורך וטביעת אצבע קצרה.", Prefs.includePrompts) { Prefs.saveIncludePrompts(it) }
         }
         Section(title = "מנוע") {
+            ToggleRow("תצוגה מקדימה בזמן היצירה",
+                "ב-Wan: תמונה גסה של הסרטון כל כמה צעדים, כדי לראות מוקדם אם הוא בכיוון הנכון. מחושבת בלי פענוח.",
+                Prefs.wanPreview) { Prefs.saveWanPreview(it) }
+            RowDivider()
             ToggleRow("GPU (ניסיוני)",
                 "מריץ את מודל הווידאו של Wan על שבב הגרפיקה (OpenCL). עוד לא נבדק בטלפון. אם משהו נכשל, הריצה עוברת לבד ל-CPU. נכנס לתוקף אחרי סגירה ופתיחה של האפליקציה.",
                 Prefs.gpuExperimental) { Prefs.saveGpuExperimental(it) }

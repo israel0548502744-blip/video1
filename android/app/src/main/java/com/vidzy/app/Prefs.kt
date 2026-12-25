@@ -30,6 +30,8 @@ object Prefs {
     var saveLatent by mutableStateOf(false); private set
     /** The engine mode the Wan self-test picked on this phone (see WanSelfTest.MODES). */
     var wanMode by mutableStateOf("default"); private set
+    /** Wan: a rough live preview under the progress while it samples (on by default). */
+    var wanPreview by mutableStateOf(true); private set
 
     fun load(ctx: Context) {
         val p = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).also { sp = it }
@@ -42,6 +44,7 @@ object Prefs {
         wanSelfTestPassed = p.getString("wan_selftest", "") ?: ""
         wanMode = p.getString("wan_mode", "default") ?: "default"
         saveLatent = p.getBoolean("save_latent", false)
+        wanPreview = p.getBoolean("wan_preview", true)
         L.verbose = debugMode
     }
 
@@ -51,6 +54,7 @@ object Prefs {
     fun saveGpuExperimental(on: Boolean) { gpuExperimental = on; sp?.edit()?.putBoolean("gpu_experimental", on)?.apply(); L.i("settings", "experimental GPU ${if (on) "on" else "off"}") }
     fun saveQnnMatchNeodragon(on: Boolean) { qnnMatchNeodragon = on; sp?.edit()?.putBoolean("qnn_match_neodragon", on)?.apply(); L.i("settings", "QNN 2.49 runtime for Neodragon ${if (on) "on" else "off"}") }
     fun saveSaveLatent(on: Boolean) { saveLatent = on; sp?.edit()?.putBoolean("save_latent", on)?.apply(); L.i("settings", "save Wan latent ${if (on) "on" else "off"}") }
+    fun saveWanPreview(on: Boolean) { wanPreview = on; sp?.edit()?.putBoolean("wan_preview", on)?.apply(); L.i("settings", "Wan live preview ${if (on) "on" else "off"}") }
     fun saveWanMode(id: String) { wanMode = id; sp?.edit()?.putString("wan_mode", id)?.apply() }
     fun saveWanSelfTestPassed(key: String) { wanSelfTestPassed = key; sp?.edit()?.putString("wan_selftest", key)?.apply() }
     fun savePackUrl(url: String) { packUrl = url.trim(); sp?.edit()?.putString("pack_url", packUrl)?.apply(); L.i("settings", "pack url changed") }

@@ -73,7 +73,7 @@ class ScreenshotTest {
     }
 
     @Before fun setUp() {
-        seed(); Jobs.active = null; Jobs.message = null; Jobs.pending = null; Jobs.expectMs = null; Nav.openRun = null
+        seed(); Jobs.active = null; Jobs.message = null; Jobs.pending = null; Jobs.expectMs = null; Jobs.preview = null; Nav.openRun = null
         com.vidzy.app.ui.CreateDraft.pending = null
     }
 
@@ -133,6 +133,30 @@ class ScreenshotTest {
         Jobs.active = JobState(JobKind.GENERATE, "sample", 0.4f, "עוצר לקירור: הסוללה ב-42.4 מעלות",
             startedAt = System.currentTimeMillis() - 150_000, model = "wan21_1_3b")
         shot("02d-generating-cooling")
+    }
+    /** A Wan run with its rough live preview; the second one still looks like noise after half the steps. */
+    @Config(sdk = [34], qualifiers = "w360dp-h1900dp-xxhdpi") @Test fun generatingPreview() {
+        Nav.tab = Tab.CREATE
+        Jobs.expectMs = 540_000
+        Jobs.active = JobState(JobKind.GENERATE, "sample", 0.6f, "צעד 6 מתוך 10 · 48 שניות לצעד",
+            startedAt = System.currentTimeMillis() - 330_000, model = "wan21_1_3b")
+        val w = 32; val h = 32
+        val px = IntArray(w * h) { i ->
+            val x = i % w; val y = i / w
+            val dx = (x - 19) / 6.0; val dy = (y - 17) / 7.0
+            val fox = 170 * kotlin.math.exp(-(dx * dx + dy * dy))
+            val r = (70 + 30.0 * y / h + fox).toInt().coerceIn(0, 255); val g = (90 + 40.0 * y / h + fox * 0.5).toInt().coerceIn(0, 255)
+            val b = (130 + 50.0 * y / h).toInt().coerceIn(0, 255)
+            (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+        }
+        try {
+            Jobs.preview = com.vidzy.app.engine.LivePreview(android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888), 6, 10, false)
+            shot("02e-generating-preview")
+            val rnd = java.util.Random(7)
+            val noise = IntArray(w * h) { (0xFF shl 24) or rnd.nextInt(0x1000000) }
+            Jobs.preview = com.vidzy.app.engine.LivePreview(android.graphics.Bitmap.createBitmap(noise, w, h, android.graphics.Bitmap.Config.ARGB_8888), 6, 10, true)
+            shot("02f-generating-preview-noise")
+        } finally { Jobs.preview = null }
     }
     @Test fun generatingImage() {
         Nav.tab = Tab.CREATE

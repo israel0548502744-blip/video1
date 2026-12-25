@@ -9,6 +9,12 @@ import java.io.File
 data class WanRequest(val prompt: String, val seed: Long, val preset: WanPreset)
 
 /**
+ * A rough live preview while Wan samples: the middle frame of the predicted video at latent size,
+ * from the engine's latent-to-RGB projection (no decoder). [looksLikeNoise]: see [NoiseStat.warn].
+ */
+class LivePreview(val bitmap: Bitmap, val step: Int, val total: Int, val looksLikeNoise: Boolean)
+
+/**
  * Wan text-to-video on the CPU through stable-diffusion.cpp (see [SdNative]), or with the video model
  * on the GPU when the experimental option is on (see [Gpu]; any failure there falls back to the CPU). One native call
  * does the whole generation; its progress events are turned into report stages, and the heat
@@ -42,6 +48,9 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
          */
         fun threadsFor(cores: Int, preset: Int = 0): Int =
             if (preset > 0) preset.coerceIn(1, cores) else (cores - 2).coerceIn(2, 6).coerceAtMost(cores)
+
+        /** Live preview every this many sampling steps: about ten previews per run, at least one step apart. */
+        fun previewInterval(steps: Int) = (steps / 10).coerceAtLeast(1)
     }
 
     private var handle = 0L
@@ -107,8 +116,8 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
      * as a NumPy file, so it can be decoded on a server with the same decoder (convert/decode_latent.py).
      */
     fun generate(req: WanRequest, run: Run, out: File, checkCancel: () -> Unit, latentOut: File? = null,
-                 onProgress: (Neodragon.Progress) -> Unit): GenResult {
-        val frames = frames(req, run, checkCancel, onProgress, latentOut)
+                 onPreview: ((LivePreview) -> Unit)? = null, onProgress: (Neodragon.Progress) -> Unit): GenResult {
+        val frames = frames(req, run, checkCancel, onProgress, latentOut, onPreview)
         return encode(req.preset, frames, run, out, onProgress)
     }
 
@@ -123,7 +132,7 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
     }
 
     private fun frames(req: WanRequest, run: Run, checkCancel: () -> Unit, onProgress: (Neodragon.Progress) -> Unit,
-                       latentOut: File? = null): Array<ByteArray> {
+                       latentOut: File? = null, onPreview: ((LivePreview) -> Unit)? = null): Array<ByteArray> {
         val p = req.preset
         val threads = threadsFor(p)
         val extras = WanSelfTest.generationExtras(p.extras, mode)
@@ -177,10 +186,31 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
                 SdNative.cancel(h)
             }
         }
+        // Live preview: logs a cheap noise figure per preview (never the prompt) and warns once if the
+        // video still looks like pure noise after half the steps. It never stops the run by itself.
+        var noiseWarned = false
+        val preview = onPreview?.let { show ->
+            SdPreview { pStep, pTotal, w, ph, frame, nFrames, argb ->
+                try {
+                    val stat = NoiseStat.of(argb, w, ph)
+                    val warn = NoiseStat.warn(pStep, pTotal, stat)
+                    L.i("wan", "preview step $pStep/$pTotal (${w}x$ph, frame ${frame + 1}/$nFrames): ${stat.summary()}", run.id)
+                    if (warn && !noiseWarned) {
+                        noiseWarned = true
+                        L.w("wan", "preview still looks like pure noise at step $pStep/$pTotal (${stat.summary()}); not stopping", run.id)
+                        run.note("preview_noise_warning", 0, mapOf("step" to pStep, "total" to pTotal, "hf" to stat.hf))
+                    }
+                    show(LivePreview(Bitmap.createBitmap(argb, w, ph, Bitmap.Config.ARGB_8888), pStep, pTotal, warn))
+                } catch (e: Throwable) {
+                    L.w("wan", "preview dropped: ${e.message}", run.id)
+                }
+            }
+        }
+        val previewEvery = if (preview != null) previewInterval(p.steps) else 0
         val t0 = System.currentTimeMillis()
         latentOut?.parentFile?.mkdirs()
         fun native() = SdNative.generate(h, req.prompt, NEGATIVE, p.width, p.height, p.frames, p.steps, p.cfg, p.flowShift,
-            req.seed, p.method, extras, latentOut?.absolutePath, listener)
+            req.seed, p.method, extras, latentOut?.absolutePath, listener, previewEvery, preview)
         var result = if (gpu != null) Gpu.guarded("generate on $gpu") { native() } else native()
         if (result == null && gpu != null && stopError == null) {
             // The GPU failed (not a cancel or the heat guard): the same run goes on on the CPU.

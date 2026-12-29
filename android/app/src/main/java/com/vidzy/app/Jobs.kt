@@ -75,6 +75,8 @@ enum class BenchTarget(val he: String, val detail: String) {
 object Jobs {
     const val BENCH_PROMPT = "a red fox running through fresh snow at golden hour"
     const val BENCH_SEED = 42L
+    /** Starts the progress line while the engine checks itself (its progress is not the video's). */
+    const val SELF_TEST = "בדיקת תקינות של המנוע"
 
     var active by mutableStateOf<JobState?>(null); internal set
     var lastVideo by mutableStateOf<GenResult?>(null); private set
@@ -101,6 +103,7 @@ object Jobs {
     /** Wan engines by model id; each holds its native context between runs. */
     private val wan = HashMap<String, WanEngine>()
 
+    @Synchronized
     private fun wanFor(ctx: Context, spec: ModelSpec): WanEngine {
         if (Packs.state(ctx, spec.id) !is Packs.State.Ready) throw IllegalStateException("המודל ${spec.title} לא מותקן. אפשר להוריד אותו במסך המודלים")
         return wan.getOrPut(spec.id) { WanEngine(spec, Packs.dir(ctx, spec.id)).also { it.mode = WanSelfTest.mode(Prefs.wanMode) } }
@@ -108,10 +111,20 @@ object Jobs {
 
     @Synchronized
     internal fun closeAll() {  // post-export: also used by PostJobs
-        engine?.close(); engine = null; enginePack = null
-        wan.values.forEach { it.close() }; wan.clear()
+        closeWan(); closeNeodragon()
         prewarm = com.vidzy.app.engine.Prewarm.State.IDLE
     }
+
+    @Synchronized private fun closeWan() { wan.values.forEach { it.close() }; wan.clear() }
+    @Synchronized private fun closeNeodragon() { engine?.close(); engine = null; enginePack = null }
+
+    /**
+     * Closes every model unless a job is running. [busy] is checked while holding the lock every job
+     * takes to get its engine, so a job that starts meanwhile can never have its engine closed under it.
+     * Returns only when the memory is free. Not on the main thread: it can wait for a prewarm load.
+     */
+    @Synchronized
+    fun closeIdle() { if (!busy) closeAll() }
 
     val busy get() = active != null
 
@@ -173,7 +186,7 @@ object Jobs {
 
     /** long video: Neodragon, with Wan's CPU weights out of the way. */
     internal fun neodragon(ctx: Context): Neodragon {
-        wan.values.forEach { it.close() }; wan.clear()
+        closeWan()
         return engineFor(ctx)
     }
 
@@ -207,7 +220,7 @@ object Jobs {
             }
             if (engine != null || wan.isNotEmpty()) L.i("job", "trim memory (level $level): closing loaded models")
             // Off the main thread: a close waits for a prewarm load in flight.
-            Thread({ closeAll() }, "vidzy-trim").start()
+            Thread({ closeIdle() }, "vidzy-trim").start()
             return
         }
         val e = engine ?: return
@@ -317,7 +330,7 @@ object Jobs {
         if (req.resume == null) expect("neodragon", req.quality.name)
         val (rec, res) = Runs.track("generate", "neodragon", params) { run ->
             withContext(Dispatchers.Default) {
-                wan.values.forEach { it.close() }; wan.clear()  // Wan's CPU weights are not needed meanwhile
+                closeWan()  // Wan's CPU weights are not needed meanwhile
                 val e = engineFor(ctx)
                 notePrewarm(run)
                 e.generate(req, run, videoFile(ctx, run.id), cancelCheck()) { p ->
@@ -347,7 +360,7 @@ object Jobs {
         expect("neodragon", quality.name, image = true)
         val (rec, res) = Runs.track("generate", "neodragon", params) { run ->
             withContext(Dispatchers.Default) {
-                wan.values.forEach { it.close() }; wan.clear()
+                closeWan()
                 notePrewarm(run)
                 engineFor(ctx).image(GenRequest(prompt, seed, quality), run, File(ctx.filesDir, "videos/${run.id}.png"), cancelCheck()) { p ->
                     update(JobState(JobKind.GENERATE, p.step, p.fraction, p.detail, model = IMAGE_MODEL))
@@ -372,7 +385,7 @@ object Jobs {
         expect(spec.id, preset.id)
         val (rec, res) = Runs.track("generate", spec.id, params) { run ->
             withContext(Dispatchers.Default) {
-                engine?.close(); engine = null; enginePack = null  // the NPU graphs are not needed meanwhile
+                closeNeodragon()  // the NPU graphs are not needed meanwhile
                 if (spec.id == Models.WAN21.id) wanSelfTest(ctx, spec, run)
                 val engine = wanFor(ctx, spec)
                 // Hidden diagnostic (reports > test mode): keep the model's final latent for the report.
@@ -498,7 +511,7 @@ object Jobs {
         fun test(what: String): WanSelfTest.Result {
             val r = try {
                 engine.selfTest(ref, run, cancelCheck()) { p ->
-                    update(JobState(JobKind.GENERATE, p.step, p.fraction, "בדיקת תקינות של המנוע ($what) · " + p.detail, model = spec.id))
+                    update(JobState(JobKind.GENERATE, p.step, p.fraction, "$SELF_TEST ($what) · " + p.detail, model = spec.id))
                 }
             } catch (e: Exception) {
                 // A diagnostic mode the engine rejects counts as a failed try; cancel and the heat stop still end the run.
@@ -609,13 +622,13 @@ object Jobs {
                         BenchTarget.NEODRAGON -> engineFor(ctx).generate(GenRequest(BENCH_PROMPT, BENCH_SEED, quality, null, checkpoint = false), run,
                             videoFile(ctx, run.id), cancelCheck()) { p ->
                             update(JobState(JobKind.BENCHMARK, p.step, p.fraction, p.detail, i, count))
-                        }.also { lastVideo = it; VideoLibrary.writeMeta(it.video, BENCH_PROMPT, run.model, bench = true,
+                        }.also { lastVideo = it; lastImage = null; VideoLibrary.writeMeta(it.video, BENCH_PROMPT, run.model, bench = true,
                             seed = BENCH_SEED, setting = quality.name, mode = "text") }
                         BenchTarget.WAN21 -> {
                             val preset = Models.WAN21.presets.first { it.id == (if (quality == Quality.DRAFT) "draft" else "normal") }
                             wanFor(ctx, Models.WAN21).generate(WanRequest(BENCH_PROMPT, BENCH_SEED, preset), run, videoFile(ctx, run.id), cancelCheck()) { p ->
                                 update(JobState(JobKind.BENCHMARK, p.step, p.fraction, p.detail, i, count, model = Models.WAN21.id))
-                            }.also { lastVideo = it; VideoLibrary.writeMeta(it.video, BENCH_PROMPT, run.model, bench = true,
+                            }.also { lastVideo = it; lastImage = null; VideoLibrary.writeMeta(it.video, BENCH_PROMPT, run.model, bench = true,
                                 seed = BENCH_SEED, setting = preset.id, mode = "text") }
                         }
                     }
@@ -662,8 +675,8 @@ object Jobs {
     }
 
     fun import(ctx: Context, tree: Uri) = launch(ctx, JobKind.IMPORT) {
-        engine?.close(); engine = null; enginePack = null
         withContext(Dispatchers.IO) {
+            closeNeodragon()
             Packs.importFolder(ctx, Packs.NEODRAGON, tree, { cancelFlag }) { p ->
                 update(JobState(JobKind.IMPORT, p.file, Dl.fraction(p.done, p.total), com.vidzy.app.ui.Fmt.ltr("${p.done shr 20} / ${p.total shr 20} MB"),
                     p.fileIndex, p.files))

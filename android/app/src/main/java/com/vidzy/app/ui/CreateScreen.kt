@@ -170,7 +170,7 @@ fun CreateScreen() {
     }
     val typical = remember(runs, estimateKey) { TimeEstimate.typicalMs(runs, estimateKey) }
 
-    Screen(if (isEdit) "עריכת תמונה" else if (imageMode) "יצירת תמונה" else "יצירת סרטון", actions = { HeatChip() }) {
+    Screen(if (isEdit) "עריכת תמונה" else if (imageMode) "יצירת תמונה" else "יצירת סרטון", actions = { if (Jobs.active?.kind != JobKind.GENERATE) HeatChip() }) {
         GradientText("וידאו מטקסט, בלי אינטרנט", 22.sp, Modifier.enter(0))
         Section(Modifier.enter(1), title = "מודל") {
             Segmented(offered, spec, { it.short }, perRow = 2) { modelId = it.id; presetId = it.presets.firstOrNull()?.id ?: "draft" }

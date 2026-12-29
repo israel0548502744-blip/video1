@@ -1,5 +1,9 @@
 package com.vidzy.app.ui
 
+import com.vidzy.app.JobState
+import com.vidzy.app.Jobs
+import com.vidzy.app.engine.Models
+import com.vidzy.app.engine.Packs
 import com.vidzy.app.log.RunRec
 import com.vidzy.app.log.Status
 
@@ -67,6 +71,34 @@ object TimeEstimate {
         }
         return (total - elapsedMs).coerceAtLeast(0)
     }
+
+    /**
+     * A job reports each step's own progress (0 to 1 again in every step). These are the steps' rough
+     * shares of the whole run, from the run reports, so the pace is taken from the whole and not from
+     * the step: 10% into the decoder is near the end, not a tenth of the way.
+     */
+    private val NEODRAGON = listOf("text" to 0.03f, "frame" to 0.07f, "vae" to 0.02f, "mmdit" to 0.76f, "decode" to 0.11f, "save" to 0.01f)
+    private val WAN = listOf("load" to 0.02f, "text" to 0.05f, "sample" to 0.85f, "decode" to 0.07f, "save" to 0.01f)
+    private fun shares(model: String) = when {
+        model == Packs.NEODRAGON -> NEODRAGON
+        Models.byId(model)?.presets?.isNotEmpty() == true -> WAN
+        else -> null
+    }
+
+    /** Whether this model's own pace says anything (without it only past runs do). */
+    fun canPace(model: String) = shares(model) != null
+
+    /** How far the whole run is, or null when it is not known (another model, the engine self-test). */
+    fun overall(model: String, step: String, fraction: Float): Float? {
+        val sh = shares(model) ?: return null
+        val i = sh.indexOfFirst { it.first == step }
+        if (i < 0) return null
+        val f = fraction.takeIf { !it.isNaN() }?.coerceIn(0f, 1f) ?: 0f
+        return sh.take(i).sumOf { it.second.toDouble() }.toFloat() + sh[i].second * f
+    }
+
+    fun remainingMs(s: JobState, now: Long, typicalMs: Long?): Long? = remainingMs(now - s.startedAt,
+        (if (s.detail.startsWith(Jobs.SELF_TEST)) null else overall(s.model, s.step, s.fraction)) ?: 0f, typicalMs)
 
     /** "7 דקות", "40 שניות", "1:25 שעות": rounded, since it is only an estimate. */
     fun he(ms: Long): String {

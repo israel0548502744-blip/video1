@@ -224,7 +224,8 @@ const val COOLING_TEXT = "הטלפון חם, היצירה תמשיך לבד כש
 @Composable
 fun RemainingText(s: JobState) {
     val now = rememberNow()
-    val left = TimeEstimate.remainingMs(now - s.startedAt, s.fraction, Jobs.expectMs)
+    val left = TimeEstimate.remainingMs(s, now, Jobs.expectMs)
+    if (left == null && !TimeEstimate.canPace(s.model)) return  // nothing to base an estimate on yet
     Text(when {
         left == null -> "מחשב כמה זמן נשאר…"
         left < 5_000 -> "כמעט מוכן"

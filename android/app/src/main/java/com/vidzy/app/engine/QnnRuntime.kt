@@ -26,7 +26,8 @@ import java.security.MessageDigest
  * One process can hold only one of the two: once 2.49 is loaded, ONNX Runtime's QNN EP (FastWan,
  * converted packs) would get 2.49 too (it opens "libQnnHtp.so" by bare name), so it refuses
  * ([beforeOrtQnn]) and the user restarts the app; and once ORT has loaded 2.51, Neodragon uses
- * 2.51 for the rest of the process. If the app dies while 2.49 starts, or 2.49 fails to start,
+ * 2.51 for the rest of the process. With FastWan installed 2.51 is used for both, so the model lab
+ * and "continue the video" work after a Neodragon video without a restart. If the app dies while 2.49 starts, or 2.49 fails to start,
  * the option is turned off (Settings > מנוע).
  */
 object QnnRuntime {
@@ -55,11 +56,12 @@ object QnnRuntime {
         "צריך לסגור את האפליקציה (גם מרשימת האפליקציות האחרונות) ולפתוח אותה שוב, ואז להריץ את FastWan"
 
     /** Pure: which runtime the runner opens now. */
-    fun choose(enabled: Boolean, bundled: Boolean, ortQnnUsed: Boolean, crashedBefore: Boolean): Choice = when {
+    fun choose(enabled: Boolean, bundled: Boolean, ortQnnUsed: Boolean, crashedBefore: Boolean, fastWan: Boolean = false): Choice = when {
         crashedBefore -> Choice(APP, "the app stopped while the $NEODRAGON runtime was starting last time; option turned off")
         !enabled -> Choice(APP, "matching runtime off in settings")
         !bundled -> Choice(APP, "this build has no $NEODRAGON runtime (it is bundled by CI only)")
         ortQnnUsed -> Choice(APP, "ONNX Runtime already loaded the $APP runtime in this process")
+        fastWan -> Choice(APP, "FastWan is installed and needs $APP: one runtime for both, so neither asks for a restart")
         else -> Choice(NEODRAGON, "matches the QAIRT that compiled Neodragon's binaries")
     }
 
@@ -127,7 +129,7 @@ object QnnRuntime {
             note = "האפליקציה נסגרה בזמן שספריות ה-NPU של 2.49 עלו, ולכן הן כובו. אפשר להפעיל אותן שוב כאן."
         }
         val entries = manifest(ctx)
-        val c = choose(Prefs.qnnMatchNeodragon, entries != null, ortQnnUsed, crashed)
+        val c = choose(Prefs.qnnMatchNeodragon, entries != null, ortQnnUsed, crashed, Packs.state(ctx, Models.FASTWAN.id) is Packs.State.Ready)
         L.i("qnn", "runtime choice: ${c.version} (${c.why})")
         if (c.version == NEODRAGON && entries != null) {
             val dir = try { install(ctx, entries) } catch (e: Exception) {

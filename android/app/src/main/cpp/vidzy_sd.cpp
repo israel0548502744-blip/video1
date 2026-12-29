@@ -4,6 +4,7 @@
 #include <jni.h>
 #include <android/log.h>
 #include <atomic>
+#include <cstdint>
 #include <cstring>
 #include <mutex>
 #include <stdexcept>
@@ -37,6 +38,46 @@ static JNIEnv* env_for_thread() {
     return env;
 }
 
+// Java strings <-> real UTF-8. JNI's own ...UTF calls use Java's modified UTF-8: an emoji in a prompt
+// would reach the tokenizer as two broken characters, and engine text with a 4-byte or cut character
+// would abort the app (Android checks NewStringUTF's input).
+static std::string str(JNIEnv* env, jstring s) {
+    std::string out;
+    if (!s) return out;
+    const jsize n = env->GetStringLength(s);
+    std::vector<jchar> u((size_t) n);
+    if (n > 0) env->GetStringRegion(s, 0, n, u.data());
+    for (jsize i = 0; i < n; ++i) {
+        uint32_t c = u[i];
+        if (c >= 0xD800 && c <= 0xDFFF) {
+            if (c <= 0xDBFF && i + 1 < n && u[i + 1] >= 0xDC00 && u[i + 1] <= 0xDFFF) c = 0x10000 + ((c - 0xD800) << 10) + (u[++i] - 0xDC00);
+            else c = 0xFFFD;
+        }
+        if (c < 0x80) out += (char) c;
+        else if (c < 0x800) { out += (char) (0xC0 | c >> 6); out += (char) (0x80 | (c & 0x3F)); }
+        else if (c < 0x10000) { out += (char) (0xE0 | c >> 12); out += (char) (0x80 | (c >> 6 & 0x3F)); out += (char) (0x80 | (c & 0x3F)); }
+        else { out += (char) (0xF0 | c >> 18); out += (char) (0x80 | (c >> 12 & 0x3F)); out += (char) (0x80 | (c >> 6 & 0x3F)); out += (char) (0x80 | (c & 0x3F)); }
+    }
+    return out;
+}
+
+static jstring jstr(JNIEnv* env, const char* text) {
+    std::vector<jchar> u;
+    const auto* p = reinterpret_cast<const unsigned char*>(text ? text : "");
+    while (*p) {
+        const int more = *p < 0x80 ? 0 : (*p & 0xE0) == 0xC0 ? 1 : (*p & 0xF0) == 0xE0 ? 2 : (*p & 0xF8) == 0xF0 ? 3 : -1;
+        uint32_t c = more == 0 ? *p : more > 0 ? *p & (0x3F >> more) : 0;
+        int k = 1;
+        for (; k <= more && (p[k] & 0xC0) == 0x80; ++k) c = c << 6 | (p[k] & 0x3F);  // stops at the end of the text too
+        if (k <= more || more < 0 || c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) c = 0xFFFD;
+        p += k;
+        if (c < 0x10000) u.push_back((jchar) c);
+        else { c -= 0x10000; u.push_back((jchar) (0xD800 + (c >> 10))); u.push_back((jchar) (0xDC00 + (c & 0x3FF))); }
+    }
+    static const jchar none = 0;
+    return env->NewString(u.empty() ? &none : u.data(), (jsize) u.size());
+}
+
 // Saving the latent (hidden diagnostic option): the engine does not return the latent from
 // sd_generate_video, but the DGL program it runs does. A first call only captures that exact
 // program (logged at debug level just before it runs) and is cancelled at once; the program is
@@ -67,7 +108,7 @@ static void log_cb(enum sd_log_level_t level, const char* text, void*) {
     if (level < SD_LOG_INFO) return;  // the app log keeps info and above
     JNIEnv* env = env_for_thread();
     if (!env || !g_on_log) return;
-    jstring s = env->NewStringUTF(text);
+    jstring s = jstr(env, text);
     if (env->ExceptionCheck()) { env->ExceptionClear(); return; }
     env->CallStaticVoidMethod(g_native_cls, g_on_log, (jint) level, s);
     if (env->ExceptionCheck()) env->ExceptionClear();
@@ -91,14 +132,6 @@ static thread_local std::string t_error;
 static void set_error(const char* where, sd_status_t st) {
     const char* e = sd_get_last_error();
     t_error = std::string(where) + " (status " + std::to_string((int) st) + ")" + (e && *e ? std::string(": ") + e : "");
-}
-
-static std::string str(JNIEnv* env, jstring s) {
-    if (!s) return {};
-    const char* c = env->GetStringUTFChars(s, nullptr);
-    std::string out(c ? c : "");
-    if (c) env->ReleaseStringUTFChars(s, c);
-    return out;
 }
 
 struct Handle {
@@ -210,7 +243,7 @@ Java_com_vidzy_app_engine_SdNative_devices(JNIEnv* env, jclass) {
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_vidzy_app_engine_SdNative_lastError(JNIEnv* env, jclass) {
-    return env->NewStringUTF(t_error.c_str());
+    return jstr(env, t_error.c_str());
 }
 
 // paths: diffusion model, t5xxl, vae (may be empty), tae (may be empty)
@@ -422,8 +455,8 @@ static void progress_cb(const sd_generation_progress_t* p, void* data) {
     float stepSec = 0.f;
     if (p->stage && strcmp(p->stage, "sampling") == 0 && p->stage_data)
         stepSec = static_cast<const sd_sampling_progress_t*>(p->stage_data)->step_seconds;
-    jstring stage = env->NewStringUTF(p->stage ? p->stage : "");
-    jstring detail = env->NewStringUTF(p->detail ? p->detail : "");
+    jstring stage = jstr(env, p->stage);
+    jstring detail = jstr(env, p->detail);
     env->CallVoidMethod(sink->listener, sink->method, stage, detail, (jlong) p->completed, (jlong) p->total, (jfloat) stepSec);
     if (env->ExceptionCheck()) env->ExceptionClear();
     env->DeleteLocalRef(stage);

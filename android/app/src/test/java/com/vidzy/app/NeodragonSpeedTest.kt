@@ -125,6 +125,8 @@ class QnnRuntimeTest {
         // FastWan (ORT QNN EP) already loaded 2.51 in this process: both can't live in one process.
         assertEquals(app, QnnRuntime.choose(true, true, ortQnnUsed = true, crashedBefore = false).version)
         assertEquals(app, QnnRuntime.choose(true, true, false, crashedBefore = true).version)
+        // FastWan installed: one runtime for both, so the lab and "continue" need no restart.
+        assertEquals(app, QnnRuntime.choose(true, true, false, false, fastWan = true).version)
         assertEquals("2.49.0.260730", QnnRuntime.NEODRAGON)
     }
 

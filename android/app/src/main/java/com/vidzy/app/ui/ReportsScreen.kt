@@ -279,7 +279,7 @@ internal fun SettingsPane() {
             RowDivider()
             ToggleRow("ספריות NPU תואמות ל-Neodragon",
                 "מריץ את Neodragon עם ספריות ה-NPU של ${Fmt.ltr("QAIRT 2.49")}, הגרסה שבה נבנו הקבצים שלו. עוד לא נבדק בטלפון. " +
-                    "אחרי Neodragon, הרצה של FastWan דורשת לסגור ולפתוח את האפליקציה. נכנס לתוקף אחרי סגירה ופתיחה של האפליקציה.",
+                    "כש-FastWan מותקן הן לא בשימוש, כי הוא צריך גרסה חדשה יותר. נכנס לתוקף אחרי סגירה ופתיחה של האפליקציה.",
                 Prefs.qnnMatchNeodragon) { Prefs.saveQnnMatchNeodragon(it) }
             if (com.vidzy.app.engine.QnnRuntime.note.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))

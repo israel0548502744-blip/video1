@@ -145,7 +145,9 @@ class WanEngine(private val spec: ModelSpec, private val dir: File) : AutoClosea
         // to the next step as "starting" instead of sitting on 100% of the finished one.
         var shown = 0
         val listener = SdProgress { stage, detail, done, total, stepSec ->
-            if (stopError != null) return@SdProgress
+            // Asked again on every event: a cancel that lands while the engine captures its program for
+            // the latent dump is cleared by it, and the run would go on to the end.
+            if (stopError != null) { SdNative.cancel(h); return@SdProgress }
             try {
                 val s = stepOf(stage)
                 // The engine reports "preparing" again between parts; steps only move forward.

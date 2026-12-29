@@ -215,8 +215,8 @@ object Lab {
     }
 
     private class Host(private val ctx: Context) : LabHost {
-        /** The same as when Android asks for memory back while nothing runs: every engine is closed. */
-        override suspend fun freeModels() = withContext(Dispatchers.Default) { if (!Jobs.busy) Jobs.trim(0, evictIdle = true) }
+        /** Every engine is closed when this returns, so the next model never starts while the last one is still being freed. */
+        override suspend fun freeModels() = withContext(Dispatchers.Default) { Jobs.stopPrewarm("model comparison"); Jobs.closeIdle() }
 
         override suspend fun coolDown(giveUp: () -> Boolean): Boolean {
             var r = Sensors.reading()

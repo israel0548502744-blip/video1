@@ -1,5 +1,6 @@
 package com.vidzy.app
 
+import com.vidzy.app.engine.Models
 import com.vidzy.app.engine.VideoLibrary
 import com.vidzy.app.log.RunRec
 import com.vidzy.app.log.Status
@@ -68,6 +69,25 @@ class TimeEstimateTest {
         // Slower than ever before: never negative.
         assertEquals(0L, TimeEstimate.remainingMs(900_000, 0f, 600_000))
         assertNull(TimeEstimate.remainingMs(0, Float.NaN, null))
+    }
+
+    /** The steps' own progress starts from 0 each time; the time left must not jump when a step changes. */
+    @Test fun paceIsTakenFromTheWholeRun() {
+        val order = listOf("load", "text", "sample", "decode", "save")
+        var last = -1f
+        for (st in order) for (f in listOf(0f, 0.5f, 1f)) {
+            val o = TimeEstimate.overall(Models.WAN21.id, st, f)!!
+            assertTrue("$st $f", o >= last - 1e-4f); last = o
+        }
+        assertEquals(1f, last, 1e-3f)
+        assertEquals(1f, TimeEstimate.overall("neodragon", "save", 1f)!!, 1e-3f)
+        assertNull(TimeEstimate.overall("post", "make", 0.5f))
+        assertNull(TimeEstimate.overall(Models.WAN21.id, "unknown", 0.5f))
+        fun state(step: String, f: Float, detail: String = "") = JobState(JobKind.GENERATE, step, f, detail, model = Models.WAN21.id, startedAt = 0)
+        // 10% into the decoder after 9 minutes: about a minute left, not 81.
+        assertTrue(TimeEstimate.remainingMs(state("decode", 0.1f), 540_000, null)!! < 90_000)
+        // The engine's self-test has its own 0 to 100%: it says nothing about the video.
+        assertNull(TimeEstimate.remainingMs(state("sample", 0.9f, Jobs.SELF_TEST + " (רגיל)"), 60_000, null))
     }
 
     @Test fun hebrewDurations() {

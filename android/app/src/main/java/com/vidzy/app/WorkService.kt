@@ -151,7 +151,8 @@ class WorkService : Service() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "עבודה ברקע", NotificationManager.IMPORTANCE_LOW))
         val type = if (kind == JobKind.DOWNLOAD || kind == JobKind.IMPORT) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            else ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
+            else if (android.os.Build.VERSION.SDK_INT >= 35) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
+            else ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC  // Android 13/14 don't know the media type
         try {
             startForeground(ID, build(Jobs.active ?: JobState(kind)), type)
         } catch (e: Exception) {
@@ -189,7 +190,7 @@ class WorkService : Service() {
         val cancel = PendingIntent.getBroadcast(this, 2, Intent(this, CancelReceiver::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val left = if (s.kind == JobKind.GENERATE)
-            com.vidzy.app.ui.TimeEstimate.remainingMs(System.currentTimeMillis() - s.startedAt, s.fraction, Jobs.expectMs) else null
+            com.vidzy.app.ui.TimeEstimate.remainingMs(s, System.currentTimeMillis(), Jobs.expectMs) else null
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(com.vidzy.app.lab.Lab.notificationTitle()
@@ -210,6 +211,7 @@ class WorkService : Service() {
 class CancelReceiver : android.content.BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         L.i("service", "cancel from the notification")
-        Jobs.cancel("בוטל מההתראה")
+        // In a model comparison this stops all of it, also between two models (when no job runs).
+        if (com.vidzy.app.lab.Lab.running != null) com.vidzy.app.lab.Lab.stop("בוטל מההתראה") else Jobs.cancel("בוטל מההתראה")
     }
 }
